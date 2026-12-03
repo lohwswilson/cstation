@@ -4,8 +4,10 @@ GitHub repository management commands
 """
 
 import os
+import re
 import subprocess
 import tempfile
+import threading
 import shutil
 import typer
 import yaml
@@ -53,10 +55,22 @@ def repo_sync(
         None, "-d", "--directory", help="Target directory for cloning if not present"
     ),
     user: Optional[str] = typer.Option(None, "-u", "--user", help="GitHub username (uses config if not provided)"),
+    workers: int = typer.Option(5, "-w", "--workers", min=1, max=16, help="Max parallel worker threads"),
+    scan_dir: Optional[str] = typer.Option(
+        None,
+        "--scan-dir",
+        help="Auto-discover and fast-forward pull nested git repos under this directory (skips dirty trees)",
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", "-n", help="Show planned sync actions without modifying repositories"
+    ),
 ):
-    """Sync OCA & Odoo repositories (fetch upstream, merge, pull origin, push to fork)."""
+    """Sync OCA & Odoo repositories (server-side gh fork sync, parallel git fetch, or --scan-dir)."""
+    if scan_dir:
+        _sync_discovered_repos(Path(scan_dir), workers=workers, dry_run=dry_run)
+        return
     config = _load_github_config(config_file or DEFAULT_CONFIG_PATH)
-    _sync_repositories(config, repo_name, target_dir, user)
+    _sync_repositories(config, repo_name, target_dir, user, workers=workers, dry_run=dry_run)
 
 
 @repo_app.command("clone")
@@ -173,6 +187,7 @@ def _list_repositories(config: GitHubConfig):
     table.add_column("Branch", style="magenta")
     table.add_column("Category", style="green")
     table.add_column("Auto Sync", style="yellow")
+    table.add_column("Mirror", style="yellow")
     table.add_column("Local Path", style="blue")
 
     for repo in repositories:
@@ -183,6 +198,7 @@ def _list_repositories(config: GitHubConfig):
             repo.branch,
             repo.category,
             "Yes" if repo.auto_sync else "No",
+            "Yes" if repo.mirror else "No",
             repo.local_path,
         )
 
@@ -283,193 +299,480 @@ def _clean_stale_git_locks(local_path: str) -> None:
                 pass
 
 
-def _sync_repositories(
-    config: GitHubConfig, repo_name: Optional[str], target_dir: Optional[str], github_user: Optional[str]
-):
-    """Sync repositories (fetch from upstream, pull latest changes, and push to GitHub)"""
+def _parse_github_slug(remote_url: Optional[str]) -> Optional[str]:
+    """Extract 'owner/repo' slug from a GitHub SSH or HTTPS URL, or None for non-GitHub remotes."""
+    if not remote_url:
+        return None
+    url = remote_url.strip().rstrip("/")
+    match = re.match(
+        r"^(?:git@github\.com:|ssh://git@github\.com/|https?://(?:[^@/]+@)?github\.com/)([^/]+/[^/]+)$",
+        url,
+    )
+    if not match:
+        return None
+    slug = match.group(1)
+    if slug.endswith(".git"):
+        slug = slug[:-4]
+    return slug or None
 
+
+def _has_gh_cli() -> bool:
+    """Return True if the GitHub CLI (`gh`) is available in PATH."""
+    return shutil.which("gh") is not None
+
+
+def _run_git(local_path: str, args: list[str], timeout: Optional[int] = None) -> subprocess.CompletedProcess:
+    """Execute a git command inside `local_path` with captured text output."""
+    return subprocess.run(
+        ["git", "-C", local_path, *args],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def _is_dirty_worktree(local_path: str) -> bool:
+    """Return True if the repo has modified/staged tracked files (ignores untracked files)."""
+    res = _run_git(local_path, ["status", "--porcelain", "--untracked-files=no"])
+    return res.returncode == 0 and bool(res.stdout.strip())
+
+
+def _get_head_short_sha(local_path: str) -> str:
+    """Return short HEAD SHA for `local_path`, or empty string on failure."""
+    res = _run_git(local_path, ["rev-parse", "--short", "HEAD"])
+    return res.stdout.strip() if res.returncode == 0 else ""
+
+
+def _is_shallow_repo(local_path: str) -> bool:
+    """Return True if `local_path` is a shallow git repository."""
+    res = _run_git(local_path, ["rev-parse", "--is-shallow-repository"])
+    return res.returncode == 0 and res.stdout.strip() == "true"
+
+
+def _discover_git_repos(scan_dir: Path, max_depth: int = 3) -> list[Path]:
+    """Discover nested git repositories under `scan_dir` up to `max_depth` levels."""
+    ignored = {".venv", "node_modules", "__pycache__", ".git"}
+    discovered: list[Path] = []
+
+    def _walk(current: Path, depth: int) -> None:
+        if (current / ".git").exists():
+            discovered.append(current)
+            return
+        if depth >= max_depth:
+            return
+        try:
+            entries = sorted(current.iterdir(), key=lambda p: p.name)
+        except OSError:
+            return
+        for entry in entries:
+            if entry.is_dir() and not entry.is_symlink() and entry.name not in ignored:
+                _walk(entry, depth + 1)
+
+    _walk(scan_dir, 0)
+    return sorted(discovered)
+
+
+def _get_fork_lock(
+    origin_slug: str,
+    gh_locks: Optional[dict[str, threading.Lock]],
+    gh_locks_guard: Optional[threading.Lock],
+) -> Optional[threading.Lock]:
+    """Get or create a per-slug lock to serialize concurrent `gh repo sync` calls on one fork."""
+    if gh_locks is None or gh_locks_guard is None:
+        return None
+    with gh_locks_guard:
+        lock = gh_locks.get(origin_slug)
+        if lock is None:
+            lock = threading.Lock()
+            gh_locks[origin_slug] = lock
+        return lock
+
+
+def _update_worktree_from_ref(local_path: str, ref: str, mirror: bool, source_label: str) -> Optional[str]:
+    """Fast-forward `local_path` to `ref`, or hard-reset only if `mirror=True`. Returns error message or None."""
+    merge_res = _run_git(local_path, ["merge", "--ff-only", ref])
+    if merge_res.returncode == 0:
+        return None
+    if not mirror:
+        return f"cannot fast-forward from {source_label} (set mirror: true or resolve manually)"
+    reset_res = _run_git(local_path, ["reset", "--hard", ref])
+    if reset_res.returncode == 0:
+        return None
+    return f"failed to reset to {ref}: {reset_res.stderr.strip()}"
+
+
+def _sync_result(name: str, branch: str, mode: str, status: str, detail: str) -> dict:
+    """Build a normalized sync outcome record."""
+    return {"name": name, "branch": branch, "mode": mode, "status": status, "detail": detail}
+
+
+def _sync_via_gh_fork(
+    local_path: str,
+    repo: GitHubRepoConfig,
+    current_branch: str,
+    origin_slug: str,
+    before_sha: str,
+    gh_locks: Optional[dict[str, threading.Lock]],
+    gh_locks_guard: Optional[threading.Lock],
+) -> tuple[Optional[dict], Optional[str]]:
+    """Attempt server-side `gh repo sync` + local `origin` fetch. Returns (result, fallback_note)."""
+    gh_cmd = ["gh", "repo", "sync", origin_slug, "-b", current_branch]
+    if repo.mirror:
+        gh_cmd.append("--force")
+
+    fork_lock = _get_fork_lock(origin_slug, gh_locks, gh_locks_guard)
+    try:
+        if fork_lock is not None:
+            with fork_lock:
+                gh_res = subprocess.run(gh_cmd, capture_output=True, text=True, timeout=60)
+        else:
+            gh_res = subprocess.run(gh_cmd, capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return None, "gh repo sync timed out"
+    except Exception as exc:
+        return None, f"gh repo sync failed ({exc})"
+
+    if gh_res.returncode != 0:
+        err = (gh_res.stderr or gh_res.stdout or "unknown error").strip().splitlines()[0]
+        return None, f"gh fallback ({err})"
+
+    fetch_args = (
+        ["fetch", "origin", current_branch, "--depth=1", "--no-tags"]
+        if _is_shallow_repo(local_path)
+        else ["fetch", "origin", current_branch, "--prune"]
+    )
+    try:
+        fetch_res = _run_git(local_path, fetch_args, timeout=180)
+    except subprocess.TimeoutExpired:
+        _clean_stale_git_locks(local_path)
+        return _sync_result(repo.name, current_branch, "gh-sync", "error", "origin fetch timed out after 180s"), None
+
+    if fetch_res.returncode != 0:
+        return _sync_result(repo.name, current_branch, "gh-sync", "error", f"origin fetch failed: {fetch_res.stderr.strip()}"), None
+
+    err = _update_worktree_from_ref(local_path, f"origin/{current_branch}", repo.mirror, "origin")
+    if err:
+        return _sync_result(repo.name, current_branch, "gh-sync", "error", err), None
+
+    after_sha = _get_head_short_sha(local_path)
+    detail = "already up-to-date" if before_sha == after_sha else f"{before_sha} → {after_sha}"
+    return _sync_result(repo.name, current_branch, "gh-sync", "ok", detail), None
+
+
+def _sync_via_local_git(
+    local_path: str,
+    repo: GitHubRepoConfig,
+    current_branch: str,
+    before_sha: str,
+    fallback_note: Optional[str] = None,
+) -> dict:
+    """Sync repository locally using git fetch/merge (and push to origin when upstream is configured)."""
+    mode = "git-mirror" if repo.mirror else "git-ff"
+
+    if repo.upstream_url:
+        check_upstream = _run_git(local_path, ["remote", "get-url", "upstream"])
+        if check_upstream.returncode != 0:
+            _run_git(local_path, ["remote", "add", "upstream", repo.upstream_url])
+
+        try:
+            fetch_up = _run_git(
+                local_path,
+                ["fetch", "upstream", current_branch, "--depth=1", "--no-tags"],
+                timeout=300,
+            )
+        except subprocess.TimeoutExpired:
+            _clean_stale_git_locks(local_path)
+            return _sync_result(repo.name, current_branch, mode, "error", "upstream fetch timed out after 300s")
+
+        if fetch_up.returncode != 0:
+            return _sync_result(repo.name, current_branch, mode, "error", f"upstream fetch failed: {fetch_up.stderr.strip()}")
+
+        err = _update_worktree_from_ref(local_path, f"upstream/{current_branch}", repo.mirror, "upstream")
+        if err:
+            return _sync_result(repo.name, current_branch, mode, "error", err)
+
+        push_res = _run_git(local_path, ["push", "origin", current_branch])
+        if push_res.returncode != 0:
+            stderr_lower = push_res.stderr.lower()
+            if "up-to-date" in stderr_lower:
+                pass
+            elif "non-fast-forward" in stderr_lower and repo.mirror:
+                force_push = _run_git(local_path, ["push", "origin", current_branch, "--force"])
+                if force_push.returncode != 0:
+                    return _sync_result(
+                        repo.name, current_branch, mode, "error", f"force push failed: {force_push.stderr.strip()}"
+                    )
+            else:
+                return _sync_result(repo.name, current_branch, mode, "error", f"push failed: {push_res.stderr.strip()}")
+    else:
+        try:
+            fetch_orig = _run_git(local_path, ["fetch", "origin", "--prune"], timeout=180)
+        except subprocess.TimeoutExpired:
+            _clean_stale_git_locks(local_path)
+            return _sync_result(repo.name, current_branch, mode, "error", "origin fetch timed out after 180s")
+
+        if fetch_orig.returncode != 0:
+            return _sync_result(repo.name, current_branch, mode, "error", f"origin fetch failed: {fetch_orig.stderr.strip()}")
+
+        err = _update_worktree_from_ref(local_path, f"origin/{current_branch}", False, "origin")
+        if err:
+            return _sync_result(repo.name, current_branch, mode, "error", err)
+
+    after_sha = _get_head_short_sha(local_path)
+    detail = "already up-to-date" if before_sha == after_sha else f"{before_sha} → {after_sha}"
+    if fallback_note:
+        detail = f"{detail} ({fallback_note})"
+    return _sync_result(repo.name, current_branch, mode, "ok", detail)
+
+
+def _sync_single_repository(
+    config: GitHubConfig,
+    repo: GitHubRepoConfig,
+    target_dir: Optional[str],
+    github_user: Optional[str],
+    dry_run: bool = False,
+    gh_locks: Optional[dict[str, threading.Lock]] = None,
+    gh_locks_guard: Optional[threading.Lock] = None,
+) -> dict:
+    """Sync a single configured repository, returning an outcome dict."""
+    r_name = repo.name
+    local_path = repo.local_path
+    if target_dir and not os.path.exists(local_path):
+        candidate = os.path.join(target_dir, r_name)
+        if os.path.exists(candidate):
+            local_path = candidate
+
+    if not os.path.exists(local_path):
+        if dry_run:
+            dest = os.path.join(target_dir, r_name) if target_dir else local_path
+            return _sync_result(r_name, repo.branch, "clone", "dry-run", f"would clone to {dest}")
+        try:
+            _clone_repository(config, r_name, target_dir, github_user)
+            return _sync_result(r_name, repo.branch, "clone", "ok", f"cloned to {local_path}")
+        except typer.Exit:
+            return _sync_result(r_name, repo.branch, "clone", "error", "clone failed")
+        except Exception as exc:
+            return _sync_result(r_name, repo.branch, "clone", "error", f"clone error: {exc}")
+
+    try:
+        branch_res = _run_git(local_path, ["branch", "--show-current"])
+        current_branch = (branch_res.stdout.strip() if branch_res.returncode == 0 else "") or repo.branch
+
+        if _is_dirty_worktree(local_path):
+            mode = "mirror" if repo.mirror else "ff-only"
+            return _sync_result(r_name, current_branch, mode, "skipped", "dirty tracked files (commit or stash first)")
+
+        origin_res = _run_git(local_path, ["remote", "get-url", "origin"])
+        origin_url = origin_res.stdout.strip() if origin_res.returncode == 0 else None
+        origin_slug = _parse_github_slug(origin_url)
+        upstream_slug = _parse_github_slug(repo.upstream_url)
+        use_gh_sync = bool(repo.upstream_url and origin_slug and origin_slug != upstream_slug and _has_gh_cli())
+
+        if dry_run:
+            if use_gh_sync:
+                mode = "gh-fork+mirror" if repo.mirror else "gh-fork+ff"
+                force_flag = " --force" if repo.mirror else ""
+                detail = f"would run `gh repo sync {origin_slug} -b {current_branch}{force_flag}` + git fetch origin"
+            else:
+                mode = "git+mirror" if repo.mirror else "git+ff"
+                source = repo.upstream_url or "origin"
+                detail = f"would git fetch & sync from {source} ({current_branch})"
+            return _sync_result(r_name, current_branch, mode, "dry-run", detail)
+
+        _clean_stale_git_locks(local_path)
+        before_sha = _get_head_short_sha(local_path)
+
+        fallback_note = None
+        if use_gh_sync and origin_slug:
+            gh_result, fallback_note = _sync_via_gh_fork(
+                local_path, repo, current_branch, origin_slug, before_sha, gh_locks, gh_locks_guard
+            )
+            if gh_result is not None:
+                return gh_result
+
+        return _sync_via_local_git(local_path, repo, current_branch, before_sha, fallback_note=fallback_note)
+    except Exception as exc:
+        return _sync_result(r_name, repo.branch, "sync", "error", str(exc))
+
+
+def _render_sync_summary(title: str, results: list[dict]) -> bool:
+    """Render a Rich summary table of sync results and return True if any errored."""
+    status_styles = {
+        "ok": "[green]ok[/green]",
+        "skipped": "[yellow]skipped[/yellow]",
+        "dry-run": "[cyan]dry-run[/cyan]",
+        "error": "[red]error[/red]",
+    }
+    table = Table(title=title)
+    table.add_column("Repository", style="cyan")
+    table.add_column("Branch", style="magenta")
+    table.add_column("Mode", style="white")
+    table.add_column("Status")
+    table.add_column("Details", style="dim")
+
+    has_errors = False
+    for res in results:
+        if res["status"] == "error":
+            has_errors = True
+        table.add_row(
+            res["name"],
+            res["branch"],
+            res["mode"],
+            status_styles.get(res["status"], res["status"]),
+            res["detail"],
+        )
+
+    console.print(table)
+    return has_errors
+
+
+def _sync_repositories(
+    config: GitHubConfig,
+    repo_name: Optional[str],
+    target_dir: Optional[str],
+    github_user: Optional[str],
+    workers: int = 5,
+    dry_run: bool = False,
+):
+    """Sync configured repositories in parallel (server-side gh fork sync when applicable)."""
     repositories = config.repositories
 
-    # Filter repositories to sync
-    repos_to_sync = []
     if repo_name:
-        for repo in repositories:
-            if repo.name == repo_name:
-                repos_to_sync.append(repo)
-                break
+        repos_to_sync = [repo for repo in repositories if repo.name == repo_name]
         if not repos_to_sync:
             console.print(f"[red]Repository '{repo_name}' not found in configuration[/red]")
             raise typer.Exit(1)
     else:
-        # Sync all repositories with auto_sync enabled
         repos_to_sync = [repo for repo in repositories if repo.auto_sync]
 
     if not repos_to_sync:
         console.print("[yellow]No repositories to sync[/yellow]")
         return
 
-    console.print(f"[blue]Syncing {len(repos_to_sync)} repositories...[/blue]")
+    action_label = "Dry-run syncing" if dry_run else "Syncing"
+    console.print(f"[blue]{action_label} {len(repos_to_sync)} repositories (workers={min(len(repos_to_sync), workers)})...[/blue]")
 
-    for repo in repos_to_sync:
-        r_name = repo.name
-        local_path = repo.local_path
+    gh_locks: dict[str, threading.Lock] = {}
+    gh_locks_guard = threading.Lock()
+    results_by_idx: dict[int, dict] = {}
 
-        if not os.path.exists(local_path):
-            console.print(f"[yellow]Repository not found locally: {local_path}[/yellow]")
-            console.print(f"[blue]Cloning {r_name}...[/blue]")
-            _clone_repository(config, r_name, target_dir, github_user)
-            continue
-
-        console.print(f"[blue]Syncing {r_name}...[/blue]")
-        _clean_stale_git_locks(local_path)
-
-        try:
-            # Get current branch
-            branch_cmd = ["git", "-C", local_path, "branch", "--show-current"]
-            branch_result = subprocess.run(branch_cmd, capture_output=True, text=True)
-            current_branch = branch_result.stdout.strip() if branch_result.returncode == 0 else repo.branch
-
-            # Fetch and merge from upstream if configured
-            upstream_url = repo.upstream_url
-            upstream_synced = False
-
-            if upstream_url:
-                console.print(f"[cyan]  Fetching from upstream: {upstream_url}[/cyan]")
-
-                # First, ensure upstream remote is configured
-                check_upstream_cmd = ["git", "-C", local_path, "remote", "get-url", "upstream"]
-                check_result = subprocess.run(check_upstream_cmd, capture_output=True, text=True)
-
-                if check_result.returncode != 0:
-                    # Add upstream remote if it doesn't exist
-                    add_upstream_cmd = ["git", "-C", local_path, "remote", "add", "upstream", upstream_url]
-                    subprocess.run(add_upstream_cmd, capture_output=True, text=True)
-                    console.print(f"[cyan]  Added upstream remote: {upstream_url}[/cyan]")
-
-                # Fetch from upstream with shallow fetch, no tags, and extended timeout
-                fetch_upstream_cmd = [
-                    "git",
-                    "-C",
-                    local_path,
-                    "fetch",
-                    "upstream",
-                    current_branch,
-                    "--depth=1",
-                    "--no-tags",
-                ]
+    if len(repos_to_sync) == 1 or workers <= 1:
+        for idx, repo in enumerate(repos_to_sync):
+            results_by_idx[idx] = _sync_single_repository(
+                config, repo, target_dir, github_user, dry_run=dry_run, gh_locks=gh_locks, gh_locks_guard=gh_locks_guard
+            )
+    else:
+        max_workers = min(len(repos_to_sync), workers)
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = {
+                executor.submit(
+                    _sync_single_repository,
+                    config,
+                    repo,
+                    target_dir,
+                    github_user,
+                    dry_run,
+                    gh_locks,
+                    gh_locks_guard,
+                ): idx
+                for idx, repo in enumerate(repos_to_sync)
+            }
+            for future in as_completed(futures):
+                idx = futures[future]
                 try:
-                    fetch_upstream_result = subprocess.run(
-                        fetch_upstream_cmd, capture_output=True, text=True, timeout=300
-                    )
+                    results_by_idx[idx] = future.result()
+                except Exception as exc:
+                    repo = repos_to_sync[idx]
+                    results_by_idx[idx] = _sync_result(repo.name, repo.branch, "sync", "error", str(exc))
 
-                    if fetch_upstream_result.returncode == 0:
-                        console.print("[cyan]  ✓ Fetched from upstream[/cyan]")
+    ordered_results = [results_by_idx[i] for i in range(len(repos_to_sync))]
+    has_errors = _render_sync_summary("Repository Sync Summary", ordered_results)
+    if has_errors:
+        raise typer.Exit(1)
 
-                        # Merge upstream changes
-                        merge_cmd = ["git", "-C", local_path, "merge", f"upstream/{current_branch}"]
-                        merge_result = subprocess.run(merge_cmd, capture_output=True, text=True)
 
-                        if merge_result.returncode == 0:
-                            console.print(f"[cyan]  ✓ Merged upstream/{current_branch}[/cyan]")
-                            upstream_synced = True
-                        elif "refusing to merge unrelated histories" in merge_result.stderr:
-                            # For unrelated histories, reset to upstream instead of merging
-                            console.print(
-                                f"[cyan]  Resetting to upstream/{current_branch} (unrelated histories)[/cyan]"
-                            )
-                            reset_cmd = ["git", "-C", local_path, "reset", "--hard", f"upstream/{current_branch}"]
-                            reset_result = subprocess.run(reset_cmd, capture_output=True, text=True)
+def _sync_discovered_single(repo_path: Path, base_dir: Path, dry_run: bool = False) -> dict:
+    """Fast-forward pull a single auto-discovered nested git repository."""
+    try:
+        rel_name = str(repo_path.relative_to(base_dir)) or repo_path.name
+    except ValueError:
+        rel_name = repo_path.name
+    local_path = str(repo_path)
 
-                            if reset_result.returncode == 0:
-                                console.print(f"[cyan]  ✓ Reset to upstream/{current_branch}[/cyan]")
-                                upstream_synced = True
-                            else:
-                                console.print("[yellow]  ⚠ Warning: Failed to reset to upstream[/yellow]")
-                                console.print(f"[yellow]    {reset_result.stderr.strip()}[/yellow]")
-                        else:
-                            console.print("[yellow]  ⚠ Warning: Failed to merge upstream changes[/yellow]")
-                            console.print(f"[yellow]    {merge_result.stderr.strip()}[/yellow]")
-                    else:
-                        console.print("[yellow]  ⚠ Warning: Failed to fetch from upstream[/yellow]")
-                        console.print(f"[yellow]    {fetch_upstream_result.stderr.strip()}[/yellow]")
+    branch_res = _run_git(local_path, ["branch", "--show-current"])
+    current_branch = branch_res.stdout.strip() if branch_res.returncode == 0 else ""
+    if not current_branch:
+        return _sync_result(rel_name, "-", "ff-only", "skipped", "detached HEAD")
 
-                except subprocess.TimeoutExpired:
-                    console.print("[yellow]  ⚠ Warning: Upstream fetch timed out after 300 seconds[/yellow]")
-                    console.print("[yellow]  Failed to fetch from upstream[/yellow]")
-                    _clean_stale_git_locks(local_path)
+    if _is_dirty_worktree(local_path):
+        return _sync_result(rel_name, current_branch, "ff-only", "skipped", "dirty tracked files")
 
-            # Fetch from origin with timeout
-            console.print("[cyan]  Fetching from origin...[/cyan]")
-            fetch_origin_cmd = ["git", "-C", local_path, "fetch", "origin", "--prune"]
-            try:
-                fetch_origin_result = subprocess.run(fetch_origin_cmd, capture_output=True, text=True, timeout=180)
-            except subprocess.TimeoutExpired:
-                console.print("[yellow]  ⚠ Warning: Origin fetch timed out after 180 seconds[/yellow]")
-                fetch_origin_result = subprocess.CompletedProcess(fetch_origin_cmd, 1, "", "Timeout expired")
-                _clean_stale_git_locks(local_path)
+    origin_res = _run_git(local_path, ["remote", "get-url", "origin"])
+    if origin_res.returncode != 0 or not origin_res.stdout.strip():
+        return _sync_result(rel_name, current_branch, "ff-only", "skipped", "no origin remote")
 
-            # Pull latest changes from origin (if no upstream sync occurred)
-            if not upstream_synced:
-                console.print(f"[cyan]  Pulling latest changes from origin/{current_branch}...[/cyan]")
-                pull_cmd = ["git", "-C", local_path, "pull", "origin", current_branch]
-                pull_result = subprocess.run(pull_cmd, capture_output=True, text=True)
+    if dry_run:
+        return _sync_result(
+            rel_name, current_branch, "ff-only", "dry-run", f"would fetch & ff-only pull origin/{current_branch}"
+        )
 
-                if pull_result.returncode != 0:
-                    # Try with main/master if current branch fails
-                    fallback_branches = ["main", "master"]
-                    success = False
+    _clean_stale_git_locks(local_path)
+    before_sha = _get_head_short_sha(local_path)
 
-                    for fallback_branch in fallback_branches:
-                        if fallback_branch != current_branch:
-                            console.print(f"[cyan]  Trying fallback branch: {fallback_branch}[/cyan]")
-                            fallback_cmd = ["git", "-C", local_path, "pull", "origin", fallback_branch]
-                            fallback_result = subprocess.run(fallback_cmd, capture_output=True, text=True)
+    try:
+        fetch_res = _run_git(local_path, ["fetch", "origin", "--prune"], timeout=120)
+    except subprocess.TimeoutExpired:
+        _clean_stale_git_locks(local_path)
+        return _sync_result(rel_name, current_branch, "ff-only", "error", "origin fetch timed out after 120s")
 
-                            if fallback_result.returncode == 0:
-                                console.print(f"[cyan]  ✓ Pulled from origin/{fallback_branch}[/cyan]")
-                                success = True
-                                break
+    if fetch_res.returncode != 0:
+        return _sync_result(rel_name, current_branch, "ff-only", "error", f"fetch failed: {fetch_res.stderr.strip()}")
 
-                    if not success:
-                        console.print("[yellow]  ⚠ Warning: Failed to pull from origin[/yellow]")
-                        console.print(f"[yellow]    {pull_result.stderr.strip()}[/yellow]")
-                else:
-                    console.print(f"[cyan]  ✓ Pulled from origin/{current_branch}[/cyan]")
+    err = _update_worktree_from_ref(local_path, f"origin/{current_branch}", False, "origin")
+    if err:
+        return _sync_result(rel_name, current_branch, "ff-only", "error", err)
 
-            # Push changes to GitHub (origin) for production server access
-            console.print(f"[cyan]  Pushing changes to GitHub origin/{current_branch}...[/cyan]")
-            push_cmd = ["git", "-C", local_path, "push", "origin", current_branch]
-            push_result = subprocess.run(push_cmd, capture_output=True, text=True)
+    after_sha = _get_head_short_sha(local_path)
+    detail = "already up-to-date" if before_sha == after_sha else f"{before_sha} → {after_sha}"
+    return _sync_result(rel_name, current_branch, "ff-only", "ok", detail)
 
-            if push_result.returncode == 0:
-                console.print(f"[green]✓ {r_name} synced and pushed to GitHub successfully[/green]")
-            else:
-                # Check if there are no changes to push
-                if "up-to-date" in push_result.stderr.lower() or "everything up-to-date" in push_result.stderr.lower():
-                    console.print(f"[green]✓ {r_name} synced (already up-to-date on GitHub)[/green]")
-                elif "non-fast-forward" in push_result.stderr and upstream_synced:
-                    # If we synced from upstream and have non-fast-forward, force push
-                    console.print("[cyan]  Force pushing after upstream sync...[/cyan]")
-                    force_push_cmd = ["git", "-C", local_path, "push", "origin", current_branch, "--force"]
-                    force_push_result = subprocess.run(force_push_cmd, capture_output=True, text=True)
 
-                    if force_push_result.returncode == 0:
-                        console.print(f"[green]✓ {r_name} synced and force-pushed to GitHub successfully[/green]")
-                    else:
-                        console.print("[yellow]  ⚠ Warning: Failed to force push to GitHub[/yellow]")
-                        console.print(f"[yellow]    {force_push_result.stderr.strip()}[/yellow]")
-                        console.print(f"[green]✓ {r_name} synced locally[/green]")
-                else:
-                    console.print("[yellow]  ⚠ Warning: Failed to push to GitHub[/yellow]")
-                    console.print(f"[yellow]    {push_result.stderr.strip()}[/yellow]")
-                    console.print(f"[green]✓ {r_name} synced locally[/green]")
+def _sync_discovered_repos(scan_dir: Path, workers: int = 5, dry_run: bool = False) -> None:
+    """Auto-discover nested git repos under `scan_dir` and fast-forward pull them in parallel."""
+    if not scan_dir.exists() or not scan_dir.is_dir():
+        console.print(f"[red]✗[/red] Scan directory not found: {scan_dir}")
+        raise typer.Exit(1)
 
-        except Exception as e:
-            console.print(f"[red]Error syncing {r_name}: {e}[/red]")
+    repos = _discover_git_repos(scan_dir)
+    if not repos:
+        console.print(f"[yellow]No git repositories found under {scan_dir}[/yellow]")
+        return
 
-    console.print(
-        "[green]Sync completed! Repositories are updated locally and on GitHub for production deployment.[/green]"
-    )
+    action_label = "Dry-run scanning" if dry_run else "Syncing"
+    console.print(f"[blue]{action_label} {len(repos)} discovered repositories under {scan_dir}...[/blue]")
+
+    results_by_idx: dict[int, dict] = {}
+    if len(repos) == 1 or workers <= 1:
+        for idx, repo_path in enumerate(repos):
+            results_by_idx[idx] = _sync_discovered_single(repo_path, scan_dir, dry_run=dry_run)
+    else:
+        max_workers = min(len(repos), workers)
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = {
+                executor.submit(_sync_discovered_single, repo_path, scan_dir, dry_run): idx
+                for idx, repo_path in enumerate(repos)
+            }
+            for future in as_completed(futures):
+                idx = futures[future]
+                try:
+                    results_by_idx[idx] = future.result()
+                except Exception as exc:
+                    results_by_idx[idx] = _sync_result(repos[idx].name, "-", "ff-only", "error", str(exc))
+
+    ordered_results = [results_by_idx[i] for i in range(len(repos))]
+    has_errors = _render_sync_summary(f"Discovered Repositories ({scan_dir})", ordered_results)
+    if has_errors:
+        raise typer.Exit(1)
 
 
 def _clone_selective_repositories(

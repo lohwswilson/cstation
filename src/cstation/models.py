@@ -145,6 +145,7 @@ class GitHubRepoConfig(BaseModel):
     category: str = "default"
     clone_method: str = "ssh"
     auto_sync: bool = False
+    mirror: bool = False
     local_path: str
     url: Optional[str] = None
     fork_url: Optional[str] = None
