@@ -524,6 +524,9 @@ def odoo_sync(
     port: int = typer.Option(22, "--port", "-p", help="SSH port"),
     dry_run: bool = typer.Option(False, "--dry-run", "-n", help="Show what would be synced without executing"),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Enable verbose output"),
+    force: bool = typer.Option(
+        False, "--force", "-f", help="Bypass pre-sync safety checks (dirty git repos, syntax errors)"
+    ),
 ) -> None:
     """Sync Odoo PW source code and addons to a VPS for Docker container access."""
     config = get_config()
@@ -539,6 +542,7 @@ def odoo_sync(
             verbose=verbose,
             exclude_cache=True,
             progress=None,
+            force=force,
         )
         if success:
             if module:

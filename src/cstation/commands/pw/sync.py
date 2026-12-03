@@ -7,6 +7,8 @@ calls to rsync, providing much better performance than Ansible for large file op
 """
 
 import os
+import py_compile
+import re
 import shutil
 import subprocess
 import tempfile
@@ -36,6 +38,248 @@ class PWSync:
         self.temp_dir = Path(tempfile.gettempdir()) / "cstation_pw_sync"
         self.temp_dir.mkdir(exist_ok=True)
 
+    _BYTECODE_RE = re.compile(r"(^|/)__pycache__/|\.py[cod]$")
+    _IGNORE_WALK_DIRS = frozenset({".venv", "node_modules", "__pycache__", ".git"})
+
+    def _emit(self, message: str) -> None:
+        """Print a Rich-formatted message via the configured console."""
+        if self.console is not None:
+            self.console.print(message)
+        else:
+            rprint(message)
+
+    def _find_enclosing_git_repo(self, module_path: Path, addons_path: Path) -> Optional[Path]:
+        """Walk upward from module_path up to addons_path to find the enclosing .git repo."""
+        cur = module_path
+        while True:
+            if (cur / ".git").exists():
+                return cur
+            if cur == addons_path or cur == cur.parent:
+                break
+            cur = cur.parent
+        return None
+
+    def _collect_git_repos(self, addons_path: Path, max_depth: int = 3) -> List[Path]:
+        """Collect git repositories under addons_path up to max_depth without descending into found repos."""
+        found: List[Path] = []
+        seen: set[Path] = set()
+
+        def _walk(path: Path, depth: int) -> None:
+            try:
+                resolved = path.resolve()
+            except OSError:
+                return
+            if resolved in seen:
+                return
+            seen.add(resolved)
+
+            if (path / ".git").exists():
+                found.append(path)
+                return
+
+            if depth >= max_depth:
+                return
+
+            try:
+                entries = sorted(path.iterdir())
+            except OSError:
+                return
+
+            for entry in entries:
+                if entry.name in self._IGNORE_WALK_DIRS or not entry.is_dir():
+                    continue
+                _walk(entry, depth + 1)
+
+        _walk(addons_path, 0)
+        return found
+
+    def _check_git_repo(self, repo: Path, blocking: List[Dict[str, Any]], warnings: List[Dict[str, Any]]) -> None:
+        """Inspect a git repository for dirty tracked files, tracked bytecode, detached HEAD, and unpushed commits."""
+        status_res = subprocess.run(
+            ["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=no"],
+            capture_output=True,
+            text=True,
+        )
+        if status_res.returncode == 0:
+            dirty_lines = [line for line in status_res.stdout.splitlines() if line.strip()]
+            if dirty_lines:
+                sample = [line[3:].strip() if len(line) > 3 else line.strip() for line in dirty_lines[:5]]
+                blocking.append(
+                    {
+                        "code": "dirty_worktree",
+                        "repo": str(repo),
+                        "files": sample,
+                        "count": len(dirty_lines),
+                    }
+                )
+
+        ls_res = subprocess.run(
+            ["git", "-C", str(repo), "ls-files"],
+            capture_output=True,
+            text=True,
+        )
+        if ls_res.returncode == 0:
+            tracked_bytecode = [line for line in ls_res.stdout.splitlines() if line and self._BYTECODE_RE.search(line)]
+            if tracked_bytecode:
+                warnings.append(
+                    {
+                        "code": "tracked_bytecode",
+                        "repo": str(repo),
+                        "count": len(tracked_bytecode),
+                    }
+                )
+
+        branch_res = subprocess.run(
+            ["git", "-C", str(repo), "branch", "--show-current"],
+            capture_output=True,
+            text=True,
+        )
+        if branch_res.returncode == 0:
+            branch_name = branch_res.stdout.strip()
+            if not branch_name:
+                warnings.append(
+                    {
+                        "code": "detached_head",
+                        "repo": str(repo),
+                    }
+                )
+            else:
+                rev_res = subprocess.run(
+                    ["git", "-C", str(repo), "rev-list", "--count", "@{u}..HEAD"],
+                    capture_output=True,
+                    text=True,
+                )
+                if rev_res.returncode == 0:
+                    ahead_str = rev_res.stdout.strip()
+                    if ahead_str.isdigit() and int(ahead_str) > 0:
+                        warnings.append(
+                            {
+                                "code": "unpushed_commits",
+                                "repo": str(repo),
+                                "branch": branch_name,
+                                "count": int(ahead_str),
+                            }
+                        )
+
+    def _check_module_syntax(self, module_path: Path, blocking: List[Dict[str, Any]]) -> None:
+        """Compile all Python files under module_path to catch syntax errors before sync."""
+        with tempfile.TemporaryDirectory(dir=self.temp_dir) as tmpdir:
+            cfile = os.path.join(tmpdir, "presync_check.pyc")
+            for root, dirs, files in os.walk(module_path, followlinks=False):
+                dirs[:] = [d for d in sorted(dirs) if d != "__pycache__"]
+                for fname in sorted(files):
+                    if not fname.endswith(".py"):
+                        continue
+                    py_file = Path(root) / fname
+                    try:
+                        py_compile.compile(str(py_file), cfile=cfile, doraise=True)
+                    except py_compile.PyCompileError as exc:
+                        blocking.append(
+                            {
+                                "code": "syntax_error",
+                                "file": str(py_file),
+                                "detail": str(exc),
+                            }
+                        )
+
+    def check_pre_sync(self, version: str, module: Optional[str] = None) -> Dict[str, Any]:
+        """Run pre-sync safety checks on target PW/PW_ADDONS repositories and module Python syntax."""
+        blocking: List[Dict[str, Any]] = []
+        warnings: List[Dict[str, Any]] = []
+        repos: List[Path] = []
+        source_module_path: Optional[Path] = None
+
+        if module:
+            addons_path = get_addons_path(version)
+            rel_path = self._find_module_path(addons_path, module)
+            if not rel_path:
+                blocking.append(
+                    {
+                        "code": "module_not_found",
+                        "module": module,
+                        "path": str(addons_path),
+                        "detail": f"Module '{module}' not found anywhere in PW_ADDONS.{version} ({addons_path})",
+                    }
+                )
+            else:
+                source_module_path = addons_path / rel_path
+                enclosing = self._find_enclosing_git_repo(source_module_path, addons_path)
+                if enclosing is not None:
+                    repos.append(enclosing)
+        else:
+            source_path = get_source_path(version)
+            addons_path = get_addons_path(version)
+            if not source_path.exists():
+                blocking.append(
+                    {
+                        "code": "missing_path",
+                        "path": str(source_path),
+                        "detail": f"PW source path {source_path} does not exist",
+                    }
+                )
+            if not addons_path.exists():
+                blocking.append(
+                    {
+                        "code": "missing_path",
+                        "path": str(addons_path),
+                        "detail": f"PW_ADDONS source path {addons_path} does not exist",
+                    }
+                )
+
+            seen_repos: set[Path] = set()
+            if source_path.exists() and (source_path / ".git").exists():
+                repos.append(source_path)
+                seen_repos.add(source_path.resolve())
+            if addons_path.exists():
+                for repo in self._collect_git_repos(addons_path, max_depth=3):
+                    resolved = repo.resolve()
+                    if resolved not in seen_repos:
+                        seen_repos.add(resolved)
+                        repos.append(repo)
+
+        for repo in repos:
+            self._check_git_repo(repo, blocking, warnings)
+
+        if module and source_module_path is not None and source_module_path.exists():
+            self._check_module_syntax(source_module_path, blocking)
+
+        return {
+            "passed": len(blocking) == 0,
+            "blocking": blocking,
+            "warnings": warnings,
+            "checked_repos": len(repos),
+        }
+
+    def _print_pre_sync_report(self, gate: Dict[str, Any]) -> None:
+        """Render concise Rich warnings and blocking errors from check_pre_sync."""
+        for warn in gate["warnings"]:
+            code = warn["code"]
+            if code == "tracked_bytecode":
+                self._emit(f"[yellow]⚠[/yellow] Tracked Python bytecode in {warn['repo']} ({warn['count']} file(s))")
+            elif code == "detached_head":
+                self._emit(f"[yellow]⚠[/yellow] Detached HEAD in {warn['repo']}")
+            elif code == "unpushed_commits":
+                self._emit(
+                    f"[yellow]⚠[/yellow] Unpushed commits in {warn['repo']} "
+                    f"(branch {warn['branch']}, {warn['count']} commit(s) ahead)"
+                )
+            else:
+                self._emit(f"[yellow]⚠[/yellow] {warn}")
+
+        for err in gate["blocking"]:
+            code = err["code"]
+            if code == "dirty_worktree":
+                files_str = ", ".join(err["files"])
+                self._emit(
+                    f"[red]✗[/red] Dirty tracked files in {err['repo']} ({err['count']} file(s): {files_str})"
+                )
+            elif code == "syntax_error":
+                self._emit(f"[red]✗[/red] Python syntax error in {err['file']}: {err['detail'].strip()}")
+            elif code in ("module_not_found", "missing_path"):
+                self._emit(f"[red]✗[/red] {err['detail']}")
+            else:
+                self._emit(f"[red]✗[/red] {err}")
+
     def sync_files(
         self,
         host: str,
@@ -46,6 +290,7 @@ class PWSync:
         verbose: bool = False,
         exclude_cache: bool = True,
         progress: Optional[Progress] = None,
+        force: bool = False,
     ) -> bool:
         """
         Sync PW and PW_ADDONS files to remote server.
@@ -59,11 +304,23 @@ class PWSync:
             verbose: Enable verbose output
             exclude_cache: Exclude __pycache__ directories
             progress: Rich progress instance for status updates
+            force: Bypass pre-sync safety checks (dirty git repos, syntax errors)
 
         Returns:
             bool: True if successful, False otherwise
         """
         try:
+            gate = self.check_pre_sync(version, module)
+            self._print_pre_sync_report(gate)
+
+            if gate["blocking"]:
+                if not force:
+                    self._emit(
+                        "[red]✗[/red] Pre-sync check failed. Fix the blocking issues above or pass --force to bypass."
+                    )
+                    return False
+                self._emit("[yellow]⚠[/yellow] Bypassing pre-sync blocking issues (--force enabled); continuing sync.")
+
             # Targeted single-module sync
             if module:
                 source_addons_path = get_addons_path(version)
