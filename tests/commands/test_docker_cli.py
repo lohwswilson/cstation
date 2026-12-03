@@ -1360,3 +1360,37 @@ def test_render_compose_shm_size():
     rendered = service._render_compose(cfg)
     assert "shm_size: 1g" in rendered
 
+
+def test_render_compose_resource_limits():
+    from cstation.commands.docker.services.image_service import ImageService
+    from cstation.models import ContainerConfig
+
+    service = ImageService()
+    service.name = "test-app"
+    cfg = ContainerConfig(
+        name="test-app",
+        image="ghcr.io/vectorize-io/hindsight:latest",
+        shm_size="512m",
+        mem_limit="2g",
+        mem_reservation="1g",
+        cpus=2.0,
+    )
+    rendered = service._render_compose(cfg)
+    assert "shm_size: 512m" in rendered
+    assert "mem_limit: 2g" in rendered
+    assert "mem_reservation: 1g" in rendered
+    assert "cpus: 2.0" in rendered
+
+
+def test_render_compose_omits_unset_resource_limits():
+    from cstation.commands.docker.services.image_service import ImageService
+    from cstation.models import ContainerConfig
+
+    service = ImageService()
+    service.name = "test-app"
+    cfg = ContainerConfig(name="test-app", image="nginx:latest")
+    rendered = service._render_compose(cfg)
+    assert "mem_limit" not in rendered
+    assert "mem_reservation" not in rendered
+    assert "cpus" not in rendered
+

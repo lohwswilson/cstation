@@ -205,7 +205,7 @@ def docker_plan(
             console.print(f"[red]✗[/red] Port collision: {c}")
         raise typer.Exit(1)
 
-    for name, data, status in fragments:
+    for name, data, status in _load_fragments(vps_dir):
         if status == "enabled" and "traefik" in name.lower():
             svc = _get_service_instance(name, data.kind, data)
             if hasattr(svc, "_resolve_and_cache_traefik_conf_dir"):
@@ -268,7 +268,7 @@ def docker_apply(
             console.print(f"[red]✗[/red] Port collision: {c}")
         raise typer.Exit(1)
 
-    for name, data, status in fragments:
+    for name, data, status in _load_fragments(vps_dir):
         if status == "enabled" and "traefik" in name.lower():
             svc = _get_service_instance(name, data.kind, data)
             if hasattr(svc, "_resolve_and_cache_traefik_conf_dir"):

@@ -85,6 +85,9 @@ class ContainerConfig(BaseModel):
     labels: Dict[str, str] = Field(default_factory=dict)
     extra_hosts: List[str] = Field(default_factory=list)
     shm_size: Optional[str] = None
+    mem_limit: Optional[str] = None
+    mem_reservation: Optional[str] = None
+    cpus: Optional[Union[str, float]] = None
     command: Optional[Union[str, List[str]]] = None
     # Extra fields for orchestration and specialized services
     secrets: List[str] = Field(default_factory=list)

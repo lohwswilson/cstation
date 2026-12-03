@@ -128,8 +128,10 @@ class ImageService:
         if getattr(cfg, "extra_hosts", None):
             service_def["extra_hosts"] = cfg.extra_hosts
 
-        if getattr(cfg, "shm_size", None):
-            service_def["shm_size"] = cfg.shm_size
+        for key in ("shm_size", "mem_limit", "mem_reservation", "cpus"):
+            val = getattr(cfg, key, None)
+            if val is not None and val != "":
+                service_def[key] = val
 
         service_def["networks"] = [network]
         compose = {
