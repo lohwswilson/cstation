@@ -11,6 +11,7 @@ import threading
 import shutil
 import typer
 import yaml
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -83,10 +84,36 @@ def repo_clone(
     ),
     target_dir: Optional[str] = typer.Option(None, "-d", "--directory", help="Target directory for cloning"),
     user: Optional[str] = typer.Option(None, "-u", "--user", help="GitHub username (uses config if not provided)"),
+    frozen: bool = typer.Option(
+        False,
+        "--frozen",
+        help="Install exact commit SHAs pinned in the OCA lockfile instead of floating branch heads",
+    ),
+    lockfile: Optional[str] = typer.Option(
+        None,
+        "-l",
+        "--lockfile",
+        help="Path to OCA lockfile (defaults to <config>.lock.yml)",
+    ),
+    no_lock: bool = typer.Option(
+        False,
+        "--no-lock",
+        help="Skip reading and writing the OCA lockfile",
+    ),
 ):
     """Clone & update OCA and Odoo modules using fast blobless sparse-checkout (--filter=blob:none)."""
-    config = _load_github_config(config_file or DEFAULT_CONFIG_PATH)
-    _clone_selective_repositories(config, repo_name, target_dir, user)
+    effective_config = config_file or DEFAULT_CONFIG_PATH
+    config = _load_github_config(effective_config)
+    _clone_selective_repositories(
+        config,
+        repo_name,
+        target_dir,
+        user,
+        config_file=effective_config,
+        frozen=frozen,
+        lockfile=lockfile,
+        no_lock=no_lock,
+    )
 
 
 @repo_app.callback()
@@ -110,6 +137,9 @@ def manage_repo(
     github_user: Optional[str] = typer.Option(
         None, "-u", "--user", help="GitHub username (will use config if not provided)"
     ),
+    frozen: bool = False,
+    lockfile: Optional[str] = None,
+    no_lock: bool = False,
 ):
     """Manage and update OCA / Odoo module repositories: list, clone, sync configurations"""
     if action is None:
@@ -121,14 +151,24 @@ def manage_repo(
         console.print("[yellow]Available actions: list, sync, clone[/yellow]")
         raise typer.Exit(1)
 
-    config = _load_github_config(config_file or DEFAULT_CONFIG_PATH)
+    effective_config = config_file or DEFAULT_CONFIG_PATH
+    config = _load_github_config(effective_config)
 
     if action == "list":
         _list_repositories(config)
     elif action == "sync":
         _sync_repositories(config, repo_name, target_dir, github_user)
     elif action == "clone":
-        _clone_selective_repositories(config, repo_name, target_dir, github_user)
+        _clone_selective_repositories(
+            config,
+            repo_name,
+            target_dir,
+            github_user,
+            config_file=effective_config,
+            frozen=frozen,
+            lockfile=lockfile,
+            no_lock=no_lock,
+        )
 
 
 def _load_github_config(config_file: str) -> GitHubConfig:
@@ -775,10 +815,286 @@ def _sync_discovered_repos(scan_dir: Path, workers: int = 5, dry_run: bool = Fal
         raise typer.Exit(1)
 
 
+def _default_lockfile_path(config_file: str) -> Path:
+    """Return the default lockfile path (<config>.lock.yml) for a repository config file."""
+    path = Path(config_file)
+    if path.suffix.lower() in {".yml", ".yaml"}:
+        return path.with_suffix(".lock.yml")
+    return path.with_name(f"{path.name}.lock.yml")
+
+
+def _load_oca_lockfile(lock_path: Path) -> dict:
+    """Load an OCA lockfile if present and validate its dictionary structure."""
+    if not lock_path.exists():
+        return {}
+
+    try:
+        with lock_path.open("r", encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+    except Exception as exc:
+        console.print(f"[red]✗[/red] Failed to load OCA lockfile {lock_path}: {exc}")
+        raise typer.Exit(1)
+
+    if not isinstance(data, dict):
+        console.print(f"[red]✗[/red] Invalid OCA lockfile {lock_path}: expected mapping")
+        raise typer.Exit(1)
+
+    repos = data.get("repositories")
+    if repos is not None and not isinstance(repos, dict):
+        console.print(f"[red]✗[/red] Invalid OCA lockfile {lock_path}: 'repositories' must be a mapping")
+        raise typer.Exit(1)
+
+    return data
+
+
+def _save_oca_lockfile(lock_path: Path, config_file: str, entries: dict[str, dict]) -> None:
+    """Merge repository lock entries into `lock_path` (sorted by name) and write YAML."""
+    existing = _load_oca_lockfile(lock_path) if lock_path.exists() else {}
+    existing_repos = existing.get("repositories") or {}
+
+    merged: dict[str, dict] = {}
+    for name, value in existing_repos.items():
+        if isinstance(value, dict):
+            merged[name] = dict(value)
+
+    for name, entry in entries.items():
+        merged[name] = {
+            "url": entry["url"],
+            "branch": entry["branch"],
+            "commit": entry["commit"],
+            "includes": list(entry.get("includes", [])),
+        }
+
+    sorted_repos = {name: merged[name] for name in sorted(merged)}
+    payload = {
+        "version": 1,
+        "config_file": Path(config_file).name,
+        "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "repositories": sorted_repos,
+    }
+
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("w", encoding="utf-8") as f:
+        yaml.safe_dump(payload, f, sort_keys=False, default_flow_style=False, allow_unicode=True)
+
+
+def _selective_clone_result(
+    name: str,
+    url: str,
+    branch: str,
+    commit: str,
+    includes: list[str],
+    copied: list[str],
+    missing: list[str],
+    status: str,
+    error: Optional[str] = None,
+) -> dict:
+    """Build a structured result dictionary for selective repository cloning."""
+    result = {
+        "name": name,
+        "url": url,
+        "branch": branch,
+        "commit": commit,
+        "includes": list(includes),
+        "copied": list(copied),
+        "missing": list(missing),
+        "status": status,
+    }
+    if error:
+        result["error"] = error
+    return result
+
+
+def _resolve_selective_repo_url(
+    config: GitHubConfig, repo_config: GitHubRepoConfig, github_user: Optional[str]
+) -> str:
+    """Resolve the clone URL for a selective repository entry."""
+    repo_url = repo_config.url or repo_config.fork_url or repo_config.upstream_url
+    if repo_url:
+        return repo_url
+
+    github_config = config.github
+    username = github_user or github_config.username
+    organization = github_config.organization or username
+    clone_method = repo_config.clone_method or github_config.default_clone_method
+    if clone_method == "ssh":
+        return f"git@github.com:{organization}/{repo_config.name}.git"
+    return f"https://github.com/{organization}/{repo_config.name}.git"
+
+
+def _is_transient_git_error(stderr: str) -> bool:
+    """Return True when git stderr looks like a transient network failure."""
+    lower = stderr.lower()
+    return "failed to connect" in lower or "could not resolve" in lower or "could not fetch" in lower
+
+
+def _checkout_normal_sparse(
+    temp_repo_path: str, repo_name: str, repo_url: str, branch: str, includes: list[str]
+) -> tuple[Optional[str], Optional[str]]:
+    """Perform a blobless sparse clone at branch HEAD and return (full_commit_sha, error)."""
+    clone_cmd = [
+        "git",
+        "clone",
+        "--depth=1",
+        "--filter=blob:none",
+        "--sparse",
+        "--branch",
+        branch,
+        repo_url,
+        temp_repo_path,
+    ]
+    result = subprocess.run(clone_cmd, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        if "Remote branch" in result.stderr:
+            shutil.rmtree(temp_repo_path, ignore_errors=True)
+            clone_fallback = [
+                "git",
+                "clone",
+                "--depth=1",
+                "--filter=blob:none",
+                "--sparse",
+                repo_url,
+                temp_repo_path,
+            ]
+            result = subprocess.run(clone_fallback, capture_output=True, text=True, check=False)
+        elif _is_transient_git_error(result.stderr):
+            shutil.rmtree(temp_repo_path, ignore_errors=True)
+            console.print(f"[yellow]Retrying clone for {repo_name} after network timeout...[/yellow]")
+            result = subprocess.run(clone_cmd, capture_output=True, text=True, check=False)
+
+        if result.returncode != 0:
+            console.print(f"[red]Failed to clone repository {repo_name}:[/red]")
+            console.print(result.stderr)
+            return None, result.stderr.strip() or "clone failed"
+
+    sparse_cmd = ["git", "-C", temp_repo_path, "sparse-checkout", "set", *includes]
+    result = subprocess.run(sparse_cmd, capture_output=True, text=True, check=False)
+    if result.returncode != 0 and _is_transient_git_error(result.stderr):
+        console.print(f"[yellow]Retrying sparse-checkout for {repo_name}...[/yellow]")
+        result = subprocess.run(sparse_cmd, capture_output=True, text=True, check=False)
+
+    if result.returncode != 0:
+        console.print(f"[red]Failed to configure sparse-checkout for {repo_name}:[/red]")
+        console.print(result.stderr)
+        return None, result.stderr.strip() or "sparse-checkout failed"
+
+    head_res = _run_git(temp_repo_path, ["rev-parse", "HEAD"])
+    if head_res.returncode != 0 or not head_res.stdout.strip():
+        err = head_res.stderr.strip() or "failed to resolve HEAD commit"
+        console.print(f"[red]Failed to resolve HEAD commit for {repo_name}: {err}[/red]")
+        return None, err
+
+    return head_res.stdout.strip(), None
+
+
+def _checkout_frozen_sparse(
+    temp_repo_path: str, repo_name: str, repo_url: str, pinned_commit: str, includes: list[str]
+) -> tuple[Optional[str], Optional[str]]:
+    """Fetch and detach-checkout an exact pinned commit SHA with sparse-checkout enabled."""
+    steps = [
+        ["git", "init", temp_repo_path],
+        ["git", "-C", temp_repo_path, "remote", "add", "origin", repo_url],
+        ["git", "-C", temp_repo_path, "config", "core.sparseCheckout", "true"],
+        ["git", "-C", temp_repo_path, "sparse-checkout", "set", *includes],
+    ]
+    for cmd in steps:
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if res.returncode != 0:
+            err = res.stderr.strip() or f"command failed: {' '.join(cmd)}"
+            console.print(f"[red]Failed to prepare frozen clone for {repo_name}: {err}[/red]")
+            return None, err
+
+    fetch_cmd = [
+        "git",
+        "-C",
+        temp_repo_path,
+        "fetch",
+        "--depth=1",
+        "--filter=blob:none",
+        "origin",
+        pinned_commit,
+    ]
+    fetch_res = subprocess.run(fetch_cmd, capture_output=True, text=True, check=False)
+    if fetch_res.returncode != 0 and _is_transient_git_error(fetch_res.stderr):
+        console.print(f"[yellow]Retrying frozen fetch for {repo_name}...[/yellow]")
+        fetch_res = subprocess.run(fetch_cmd, capture_output=True, text=True, check=False)
+
+    if fetch_res.returncode != 0:
+        err = fetch_res.stderr.strip() or f"fetch failed for {pinned_commit}"
+        console.print(f"[red]Failed to fetch pinned commit {pinned_commit} for {repo_name}:[/red]")
+        console.print(err)
+        return None, err
+
+    checkout_res = _run_git(temp_repo_path, ["checkout", "--detach", "FETCH_HEAD"])
+    if checkout_res.returncode != 0:
+        err = checkout_res.stderr.strip() or "checkout FETCH_HEAD failed"
+        console.print(f"[red]Failed to checkout FETCH_HEAD for {repo_name}: {err}[/red]")
+        return None, err
+
+    head_res = _run_git(temp_repo_path, ["rev-parse", "HEAD"])
+    if head_res.returncode != 0 or not head_res.stdout.strip():
+        err = head_res.stderr.strip() or "failed to resolve HEAD commit"
+        console.print(f"[red]Failed to verify HEAD commit for {repo_name}: {err}[/red]")
+        return None, err
+
+    actual_sha = head_res.stdout.strip()
+    if actual_sha != pinned_commit:
+        err = f"HEAD mismatch: expected {pinned_commit}, got {actual_sha}"
+        console.print(f"[red]Pinned commit verification failed for {repo_name}: {err}[/red]")
+        return None, err
+
+    return actual_sha, None
+
+
+def _render_selective_clone_summary(results: list[dict], frozen: bool) -> bool:
+    """Render a concise Rich summary table for selective clone results and return True if any errored."""
+    status_styles = {
+        "ok": "[green]ok[/green]",
+        "skipped": "[yellow]skipped[/yellow]",
+        "error": "[red]error[/red]",
+    }
+    title = "Selective Clone Summary (Frozen)" if frozen else "Selective Clone Summary"
+    table = Table(title=title)
+    table.add_column("Repository", style="cyan")
+    table.add_column("Branch", style="magenta")
+    table.add_column("Commit", style="yellow")
+    table.add_column("Copied", style="white")
+    table.add_column("Status")
+
+    has_errors = False
+    for res in results:
+        if res["status"] == "error":
+            has_errors = True
+        commit_display = res["commit"][:12] if res.get("commit") else "-"
+        copied_count = len(res.get("copied", []))
+        total_count = len(res.get("includes", []))
+        missing_count = len(res.get("missing", []))
+        copied_display = f"{copied_count}/{total_count}"
+        if missing_count:
+            copied_display = f"{copied_display} ({missing_count} missing)"
+        table.add_row(
+            res["name"],
+            res["branch"],
+            commit_display,
+            copied_display,
+            status_styles.get(res["status"], res["status"]),
+        )
+
+    console.print(table)
+    return has_errors
+
+
 def _clone_selective_repositories(
-    config: GitHubConfig, repo_name: Optional[str], target_dir: Optional[str], github_user: Optional[str]
-):
-    """Clone repositories with selective directory inclusion based on 'includes' field (parallelized & blobless)"""
+    config: GitHubConfig,
+    repo_name: Optional[str],
+    target_dir: Optional[str],
+    github_user: Optional[str],
+    config_file: Optional[str] = None,
+    frozen: bool = False,
+    lockfile: Optional[str] = None,
+    no_lock: bool = False,
+) -> list[dict]:
+    """Clone repositories with selective directory inclusion based on 'includes' field (parallelized & blobless)."""
 
     repositories = config.repositories
 
@@ -796,69 +1112,161 @@ def _clone_selective_repositories(
                 console.print(f"  - {repo.name}")
             raise typer.Exit(1)
     else:
-        # Clone all repositories
-        repos_to_clone = repositories
+        repos_to_clone = list(repositories)
 
     if not repos_to_clone:
         console.print("[yellow]No repositories to clone[/yellow]")
-        return
+        return []
 
-    console.print(f"[bold blue]Fast Blobless Selective Clone: {len(repos_to_clone)} repositories...[/bold blue]")
+    if frozen and no_lock:
+        console.print("[red]✗[/red] Cannot combine --frozen with --no-lock")
+        raise typer.Exit(1)
 
+    effective_config = config_file or DEFAULT_CONFIG_PATH
+    lock_path: Optional[Path] = None
+    if not no_lock and (lockfile is not None or config_file is not None or frozen):
+        lock_path = Path(lockfile) if lockfile else _default_lockfile_path(effective_config)
+
+    pinned_commits: dict[str, str] = {}
+    if frozen:
+        assert lock_path is not None
+        if not lock_path.exists():
+            console.print(f"[red]✗[/red] OCA lockfile not found: {lock_path}")
+            raise typer.Exit(1)
+
+        lock_data = _load_oca_lockfile(lock_path)
+        locked_repos = lock_data.get("repositories") or {}
+        for repo in repos_to_clone:
+            entry = locked_repos.get(repo.name)
+            commit = str(entry.get("commit") or "").strip() if isinstance(entry, dict) else ""
+            if not commit:
+                console.print(
+                    f"[red]✗[/red] Repository '{repo.name}' is missing or has no pinned commit in {lock_path}"
+                )
+                raise typer.Exit(1)
+            pinned_commits[repo.name] = commit
+
+    mode_label = "Frozen Selective Clone" if frozen else "Fast Blobless Selective Clone"
+    console.print(f"[bold blue]{mode_label}: {len(repos_to_clone)} repositories...[/bold blue]")
+
+    results_by_idx: dict[int, dict] = {}
     if len(repos_to_clone) == 1:
-        _clone_repository_selective(config, repos_to_clone[0], target_dir, github_user)
+        repo = repos_to_clone[0]
+        try:
+            results_by_idx[0] = _clone_repository_selective(
+                config,
+                repo,
+                target_dir,
+                github_user,
+                pinned_commit=pinned_commits.get(repo.name),
+                frozen=frozen,
+            )
+        except typer.Exit:
+            results_by_idx[0] = _selective_clone_result(
+                repo.name,
+                _resolve_selective_repo_url(config, repo, github_user),
+                repo.branch,
+                "",
+                list(repo.includes),
+                [],
+                [],
+                "error",
+                "aborted",
+            )
     else:
         max_workers = min(len(repos_to_clone), 5)
         console.print(f"[dim]Running parallel cloning across {max_workers} worker threads...[/dim]")
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = {
-                executor.submit(_clone_repository_selective, config, repo, target_dir, github_user): repo.name
-                for repo in repos_to_clone
+                executor.submit(
+                    _clone_repository_selective,
+                    config,
+                    repo,
+                    target_dir,
+                    github_user,
+                    pinned_commits.get(repo.name),
+                    frozen,
+                ): idx
+                for idx, repo in enumerate(repos_to_clone)
             }
             for future in as_completed(futures):
-                r_name = futures[future]
+                idx = futures[future]
+                repo = repos_to_clone[idx]
                 try:
-                    future.result()
-                except Exception as e:
-                    console.print(f"[red]Error cloning repository '{r_name}': {e}[/red]")
+                    results_by_idx[idx] = future.result()
+                except Exception as exc:
+                    console.print(f"[red]Error cloning repository '{repo.name}': {exc}[/red]")
+                    results_by_idx[idx] = _selective_clone_result(
+                        repo.name,
+                        _resolve_selective_repo_url(config, repo, github_user),
+                        repo.branch,
+                        "",
+                        list(repo.includes),
+                        [],
+                        [],
+                        "error",
+                        str(exc),
+                    )
+
+    ordered_results = [results_by_idx[i] for i in range(len(repos_to_clone))]
+    has_errors = _render_selective_clone_summary(ordered_results, frozen=frozen)
+
+    if not frozen and not no_lock and lock_path is not None:
+        lock_entries = {
+            res["name"]: {
+                "url": res["url"],
+                "branch": res["branch"],
+                "commit": res["commit"],
+                "includes": res["includes"],
+            }
+            for res in ordered_results
+            if res["status"] == "ok" and res.get("commit")
+        }
+        if lock_entries:
+            _save_oca_lockfile(lock_path, effective_config, lock_entries)
+            console.print(f"[green]✓ Updated OCA lockfile: {lock_path}[/green]")
+
+    if has_errors:
+        raise typer.Exit(1)
+
+    return ordered_results
 
 
 def _clone_repository_selective(
-    config: GitHubConfig, repo_config: GitHubRepoConfig, target_dir: Optional[str], github_user: Optional[str]
-):
-    """Clone a repository and selectively copy specified directories using ultra-fast blobless sparse-checkout"""
+    config: GitHubConfig,
+    repo_config: GitHubRepoConfig,
+    target_dir: Optional[str],
+    github_user: Optional[str],
+    pinned_commit: Optional[str] = None,
+    frozen: bool = False,
+) -> dict:
+    """Clone a repository and selectively copy specified directories using ultra-fast blobless sparse-checkout."""
 
-    github_config = config.github
     repo_name = repo_config.name
-    repo_url = repo_config.url or repo_config.fork_url or repo_config.upstream_url
+    repo_url = _resolve_selective_repo_url(config, repo_config, github_user)
     branch = repo_config.branch
-    local_path = repo_config.local_path
-    includes = repo_config.includes
+    local_path = target_dir or repo_config.local_path
+    includes = list(repo_config.includes or [])
 
-    if not repo_url:
-        # Try to construct URL if not provided
-        username = github_user or github_config.username
-        organization = github_config.organization or username
-        clone_method = repo_config.clone_method or github_config.default_clone_method
-
-        if clone_method == "ssh":
-            repo_url = f"git@github.com:{organization}/{repo_name}.git"
-        else:
-            repo_url = f"https://github.com/{organization}/{repo_name}.git"
+    if frozen and not pinned_commit:
+        console.print(f"[red]✗[/red] No pinned commit provided for '{repo_name}' in frozen mode")
+        raise typer.Exit(1)
 
     if not local_path:
         console.print(f"[red]No local_path specified for repository '{repo_name}'[/red]")
-        return
+        return _selective_clone_result(repo_name, repo_url, branch, "", includes, [], [], "error", "no local_path")
 
     if not includes:
         console.print(f"[yellow]No 'includes' specified for '{repo_name}', skipping selective clone[/yellow]")
-        return
+        return _selective_clone_result(repo_name, repo_url, branch, "", includes, [], [], "skipped")
 
+    pin_line = f"Pinned Commit: {pinned_commit}\n" if frozen and pinned_commit else ""
     console.print(
         Panel.fit(
-            f"[bold]Fast Blobless Selective Clone: {repo_name}[/bold]\n"
+            f"[bold]{'Frozen' if frozen else 'Fast Blobless'} Selective Clone: {repo_name}[/bold]\n"
             f"URL: {repo_url}\n"
             f"Branch: {branch}\n"
+            f"{pin_line}"
             f"Target: {local_path}\n"
             f"Includes: {', '.join(includes)}\n"
             f"[dim]Using --filter=blob:none & sparse-checkout for maximum speed[/dim]",
@@ -867,86 +1275,43 @@ def _clone_repository_selective(
         )
     )
 
-    # Create target directory if it doesn't exist
     os.makedirs(local_path, exist_ok=True)
 
-    # Use sparse-checkout for faster cloning
     with tempfile.TemporaryDirectory() as temp_dir:
         temp_repo_path = os.path.join(temp_dir, repo_name)
 
         try:
-            # Step 1: Ultra-fast blobless sparse clone (metadata only, no bulk blob downloads)
-            clone_cmd = [
-                "git",
-                "clone",
-                "--depth=1",
-                "--filter=blob:none",
-                "--sparse",
-                "--branch",
-                branch,
-                repo_url,
-                temp_repo_path,
-            ]
-            result = subprocess.run(clone_cmd, capture_output=True, text=True, check=False)
-            if result.returncode != 0:
-                if "Remote branch" in result.stderr:
-                    # Fallback if specific branch name differs on remote
-                    shutil.rmtree(temp_repo_path, ignore_errors=True)
-                    clone_fallback = [
-                        "git",
-                        "clone",
-                        "--depth=1",
-                        "--filter=blob:none",
-                        "--sparse",
-                        repo_url,
-                        temp_repo_path,
-                    ]
-                    result = subprocess.run(clone_fallback, capture_output=True, text=True, check=False)
-                elif "Failed to connect" in result.stderr or "could not resolve" in result.stderr.lower():
-                    # Retry once on transient network failure
-                    shutil.rmtree(temp_repo_path, ignore_errors=True)
-                    console.print(f"[yellow]Retrying clone for {repo_name} after network timeout...[/yellow]")
-                    result = subprocess.run(clone_cmd, capture_output=True, text=True, check=False)
+            if frozen:
+                assert pinned_commit is not None
+                commit_sha, err = _checkout_frozen_sparse(
+                    temp_repo_path, repo_name, repo_url, pinned_commit, includes
+                )
+            else:
+                commit_sha, err = _checkout_normal_sparse(
+                    temp_repo_path, repo_name, repo_url, branch, includes
+                )
 
-                if result.returncode != 0:
-                    console.print(f"[red]Failed to clone repository {repo_name}:[/red]")
-                    console.print(result.stderr)
-                    return
+            if err or not commit_sha:
+                return _selective_clone_result(
+                    repo_name, repo_url, branch, "", includes, [], [], "error", err or "checkout failed"
+                )
 
-            # Step 2: Set sparse-checkout patterns (downloads ONLY the requested folders on demand)
-            sparse_cmd = ["git", "-C", temp_repo_path, "sparse-checkout", "set"] + list(includes)
-            result = subprocess.run(sparse_cmd, capture_output=True, text=True, check=False)
-            if result.returncode != 0:
-                # Retry once if promisor remote had a connection hiccup
-                if "Failed to connect" in result.stderr or "could not fetch" in result.stderr:
-                    console.print(f"[yellow]Retrying sparse-checkout for {repo_name}...[/yellow]")
-                    result = subprocess.run(sparse_cmd, capture_output=True, text=True, check=False)
-
-                if result.returncode != 0:
-                    console.print(f"[red]Failed to configure sparse-checkout for {repo_name}:[/red]")
-                    console.print(result.stderr)
-                    return
-
-            # Step 3: Copy sparse-checked files to target location
-            copied_items = []
-            missing_items = []
+            copied_items: list[str] = []
+            missing_items: list[str] = []
 
             for include_item in includes:
                 source_path = os.path.join(temp_repo_path, include_item)
                 target_path = os.path.join(local_path, include_item)
 
                 if os.path.exists(source_path):
-                    # Create parent directory if needed
                     os.makedirs(os.path.dirname(target_path), exist_ok=True)
 
                     if os.path.isdir(source_path):
-                        # Copy directory
                         if os.path.exists(target_path):
                             shutil.rmtree(target_path)
                         shutil.copytree(source_path, target_path)
                         console.print(f"[green]  ✓ Copied directory: {include_item}[/green]")
                     else:
-                        # Copy file
                         shutil.copy2(source_path, target_path)
                         console.print(f"[green]  ✓ Copied file: {include_item}[/green]")
 
@@ -955,7 +1320,6 @@ def _clone_repository_selective(
                     console.print(f"[yellow]  ⚠ Not found: {include_item}[/yellow]")
                     missing_items.append(include_item)
 
-            # Summary
             if copied_items:
                 console.print(f"[green]✓ Successfully copied {len(copied_items)} items from {repo_name}[/green]")
                 console.print(f"[green]  Target location: {local_path}[/green]")
@@ -963,7 +1327,17 @@ def _clone_repository_selective(
             if missing_items:
                 console.print(f"[yellow]⚠ {len(missing_items)} items not found in repository[/yellow]")
 
+            return _selective_clone_result(
+                repo_name, repo_url, branch, commit_sha, includes, copied_items, missing_items, "ok"
+            )
+
         except FileNotFoundError:
             console.print("[red]git command not found. Please install Git.[/red]")
-        except Exception as e:
-            console.print(f"[red]Error during selective clone: {e}[/red]")
+            return _selective_clone_result(
+                repo_name, repo_url, branch, "", includes, [], [], "error", "git command not found"
+            )
+        except Exception as exc:
+            console.print(f"[red]Error during selective clone: {exc}[/red]")
+            return _selective_clone_result(
+                repo_name, repo_url, branch, "", includes, [], [], "error", str(exc)
+            )
