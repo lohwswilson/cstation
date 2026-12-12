@@ -1393,4 +1393,28 @@ def test_render_compose_omits_unset_resource_limits():
     assert "mem_limit" not in rendered
     assert "mem_reservation" not in rendered
     assert "cpus" not in rendered
+    assert "ulimits" not in rendered
+
+
+def test_render_compose_ulimits():
+    import yaml
+    from cstation.commands.docker.services.image_service import ImageService
+    from cstation.models import ContainerConfig
+
+    service = ImageService()
+    service.name = "test-mail"
+    cfg = ContainerConfig(
+        name="test-mail",
+        image="stalwartlabs/stalwart:v1.2.4",
+        ulimits={
+            "nofile": {"soft": 65536, "hard": 65536},
+            "nproc": 65535,
+        },
+    )
+    rendered = service._render_compose(cfg)
+    compose = yaml.safe_load(rendered)
+    assert compose["services"]["test-mail"]["ulimits"] == {
+        "nofile": {"soft": 65536, "hard": 65536},
+        "nproc": 65535,
+    }
 

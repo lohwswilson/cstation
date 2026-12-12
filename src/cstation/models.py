@@ -88,6 +88,7 @@ class ContainerConfig(BaseModel):
     mem_limit: Optional[str] = None
     mem_reservation: Optional[str] = None
     cpus: Optional[Union[str, float]] = None
+    ulimits: Dict[str, Any] = Field(default_factory=dict)
     command: Optional[Union[str, List[str]]] = None
     # Extra fields for orchestration and specialized services
     secrets: List[str] = Field(default_factory=list)

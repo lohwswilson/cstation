@@ -133,6 +133,9 @@ class ImageService:
             if val is not None and val != "":
                 service_def[key] = val
 
+        if getattr(cfg, "ulimits", None):
+            service_def["ulimits"] = cfg.ulimits
+
         service_def["networks"] = [network]
         compose = {
             "services": {self.name: service_def},
