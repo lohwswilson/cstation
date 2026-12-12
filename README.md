@@ -314,3 +314,5 @@ uv run pytest tests/commands/test_odoo_cli.py
 - 🗺️ **[Strategic Roadmap (ROADMAP.md)](ROADMAP.md)**: Phased milestones, tracks, and future capabilities.
 - 🤝 **[Developer & Contributing Guide (CONTRIBUTING.md)](CONTRIBUTING.md)**: Contribution standards, code style, and PR workflow.
 - 🤖 **[AI Agent Guidance (AGENTS.md)](AGENTS.md)**: Canonical rules for AI coding agents.
+
+> 📖 **Documentation Site (Zensical)**: Preview locally with `zensical serve` or build static HTML to `site/` with `zensical build --clean --strict` (configured via [zensical.toml](zensical.toml), excluding `docs/PW_CS/`).

@@ -1,0 +1,64 @@
+[project]
+site_name = "CStation"
+site_description = "Local-first DevOps CLI and Infrastructure-as-Code orchestrator for VPS lifecycle, declarative Docker container stacks, multi-arch image builds, Cloudflare DNS, and Odoo deployments."
+site_author = "Wilson Loh"
+site_url = "https://lohwswilson.github.io/cstation/"
+repo_url = "https://github.com/lohwswilson/cstation"
+repo_name = "lohwswilson/cstation"
+exclude_docs = """
+PW_CS/
+"""
+
+nav = [
+    { "Home" = "index.md" },
+    { "User Guide" = [
+        { "Overview & Workflows" = "user-guide.md" },
+        { "Configuration Guide" = "configuration-guide.md" },
+        { "End-to-End VPS-to-Odoo Setup" = "guide/vps-to-odoo-setup-guide.md" }
+    ] },
+    { "CLI Reference" = "cli-reference.md" },
+    { "Design Specs" = [
+        { "VPS Declarative Management" = "specs/2026-04-28-vps-declarative-management-design.md" },
+        { "Odoo Container Service" = "specs/2026-05-03-odoo-container-service-design.md" },
+        { "Odoo 13 Docker Image" = "specs/2026-05-03-odoo-13-docker-image.md" }
+    ] }
+]
+
+[project.theme]
+variant = "modern"
+features = [
+    "navigation.instant",
+    "navigation.instant.prefetch",
+    "navigation.instant.progress",
+    "navigation.tracking",
+    "navigation.tabs",
+    "navigation.tabs.sticky",
+    "navigation.top",
+    "navigation.footer",
+    "search.highlight",
+    "search.suggest",
+    "content.code.copy"
+]
+
+[[project.theme.palette]]
+scheme = "default"
+primary = "indigo"
+accent = "indigo"
+toggle = { icon = "material/brightness-7", name = "Switch to dark mode" }
+
+[[project.theme.palette]]
+scheme = "slate"
+primary = "indigo"
+accent = "indigo"
+toggle = { icon = "material/brightness-4", name = "Switch to light mode" }
+
+[project.markdown_extensions]
+"pymdownx.arithmatex" = { generic = true }
+"pymdownx.superfences" = {}
+"pymdownx.highlight" = {}
+"pymdownx.details" = {}
+"pymdownx.snippets" = {}
+"admonition" = {}
+"tables" = {}
+"attr_list" = {}
+"def_list" = {}

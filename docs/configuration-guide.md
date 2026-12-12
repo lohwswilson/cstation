@@ -6,13 +6,13 @@ This guide explains how CStation discovers, loads, and validates configuration f
 
 ## 📑 Table of Contents
 
-1. [Configuration Discovery & Precedence](#1-configuration-discovery--precedence)
+1. [Configuration Discovery & Precedence](#1-configuration-discovery-precedence)
 2. [Directory Layout](#2-directory-layout)
-3. [Global Settings & Secrets (`config.yaml`)](#3-global-settings--secrets-configyaml)
+3. [Global Settings & Secrets (`config.yaml`)](#3-global-settings-secrets-configyaml)
 4. [VPS Infrastructure Schema (`vps.yaml`)](#4-vps-infrastructure-schema-vpsyaml)
 5. [Container Fragment Schema (`<service>.yaml`)](#5-container-fragment-schema-serviceyaml)
    - [Odoo ERP Service Extension](#odoo-erp-service-extension)
-   - [Traefik Reverse Proxy Extension](#traefik-reverse-proxy-extension)
+   - [Traefik Reverse Proxy Extension](#odoo-erp-service-extension)
 6. [DNS Zone Schema (`dns/<domain>.yaml`)](#6-dns-zone-schema-dnsdomainyaml)
 7. [Multi-Arch Image Build Schema (`image.yaml`)](#7-multi-arch-image-build-schema-imageyaml)
 

@@ -24,3 +24,7 @@ htmlcov/
 # macOS
 .DS_Store
 *.code-workspace
+
+# Zensical documentation build
+site/
+.cache/

@@ -6,18 +6,18 @@ Welcome to the **CStation User Guide**. This document provides an end-to-end wal
 
 ## 📑 Table of Contents
 
-1. [Introduction & Core Concepts](#1-introduction--core-concepts)
-2. [Installation & Setup](#2-installation--setup)
-3. [Interactive TUI Dashboard & Command Palette](#3-interactive-tui-dashboard--command-palette)
-4. [VPS Fleet Lifecycle & OS Hardening](#4-vps-fleet-lifecycle--os-hardening)
+1. [Introduction & Core Concepts](#1-introduction-core-concepts)
+2. [Installation & Setup](#2-installation-setup)
+3. [Interactive TUI Dashboard & Command Palette](#3-interactive-tui-dashboard-command-palette)
+4. [VPS Fleet Lifecycle & OS Hardening](#4-vps-fleet-lifecycle-os-hardening)
 5. [Declarative Docker Container Stacks](#5-declarative-docker-container-stacks)
 6. [Enterprise Odoo Operations](#6-enterprise-odoo-operations)
 7. [AI Memory Service (Hindsight)](#7-ai-memory-service-hindsight)
-8. [Configuration Portability (Export & Import)](#8-configuration-portability-export--import)
-9. [SQLite Runtime State & Operational Audit](#9-sqlite-runtime-state--operational-audit)
+8. [Configuration Portability (Export & Import)](#8-configuration-portability-export-import)
+9. [SQLite Runtime State & Operational Audit](#9-sqlite-runtime-state-operational-audit)
 10. [Cloudflare DNS Automation](#10-cloudflare-dns-automation)
 11. [Multi-Arch Docker Image Builds](#11-multi-arch-docker-image-builds)
-12. [AI Agent Tooling & JSON Automation Contract](#12-ai-agent-tooling--json-automation-contract)
+12. [AI Agent Tooling & JSON Automation Contract](#12-ai-agent-tooling-json-automation-contract)
 
 ---
 
