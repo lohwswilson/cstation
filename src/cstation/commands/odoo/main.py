@@ -13,6 +13,7 @@ from cstation.config import get_vps_secrets, get_config
 from cstation.models import ContainerConfig
 from cstation.commands.vps.main import _resolve_vps_dir, _load_vps_config, _ssh_from_config
 from cstation.commands.pw.sync import PWSync
+from cstation.completions import complete_vps_name, complete_container_name
 
 console = Console()
 
@@ -33,8 +34,8 @@ def odoo_callback(ctx: typer.Context):
 
 @odoo_app.command("backup")
 def odoo_backup(
-    vps: str = typer.Argument(..., help="VPS name or directory path"),
-    container: str = typer.Argument(..., help="Odoo container name"),
+    vps: str = typer.Argument(..., help="VPS name or directory path", autocompletion=complete_vps_name),
+    container: str = typer.Argument(..., help="Odoo container name", autocompletion=complete_container_name),
     dbname: str = typer.Argument(..., help="Database name to back up"),
     keep: Optional[int] = typer.Option(
         None, "--keep", "-k", help="Number of recent backups to retain in container (pruning older archives)"
@@ -160,8 +161,8 @@ def odoo_backup(
 
 @odoo_app.command("restore")
 def odoo_restore(
-    vps: str = typer.Argument(..., help="Destination VPS name or directory path"),
-    container: str = typer.Argument(..., help="Destination Odoo container name"),
+    vps: str = typer.Argument(..., help="Destination VPS name or directory path", autocompletion=complete_vps_name),
+    container: str = typer.Argument(..., help="Destination Odoo container name", autocompletion=complete_container_name),
     backup_file: Optional[str] = typer.Argument(
         None, help="Local backup zip file path (optional; auto-prompts if omitted)"
     ),
@@ -450,8 +451,8 @@ def odoo_restore(
 
 @odoo_app.command("update")
 def odoo_update(
-    vps: str = typer.Argument(..., help="VPS name or directory path"),
-    container: str = typer.Argument(..., help="Odoo container name"),
+    vps: str = typer.Argument(..., help="VPS name or directory path", autocompletion=complete_vps_name),
+    container: str = typer.Argument(..., help="Odoo container name", autocompletion=complete_container_name),
     dbname: str = typer.Option(..., "--dbname", "-d", help="Database name to update"),
     modules: str = typer.Option(
         "all", "--modules", "-m", help="Comma-separated module names to update (e.g. 'all', 'perfectwork_sg_be')"
@@ -516,7 +517,7 @@ def odoo_update(
 
 @odoo_app.command("sync")
 def odoo_sync(
-    host: str = typer.Argument(..., help="Target hostname (e.g. sg06)"),
+    host: str = typer.Argument(..., help="Target hostname (e.g. sg06)", autocompletion=complete_vps_name),
     version: str = typer.Argument(..., help="PW version (e.g. 3.0, 18.0)"),
     module: Optional[str] = typer.Option(
         None, "--module", "-m", help="Specific module to sync (auto-discovers location across PW_ADDONS)"

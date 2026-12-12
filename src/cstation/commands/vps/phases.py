@@ -132,7 +132,7 @@ def _apply_shell(ssh: SSHManager, baseline: dict[str, Any], *, dry_run: bool = F
                 console.print(f"  [green]✓[/green] shell: {access_user} already uses {shell}")
             else:
                 console.print(f"  [green]✓[/green] shell: {access_user} already uses {shell}")
-            return True
+            return False
 
     if dry_run:
         console.print(f"  [yellow]⟳[/yellow] shell: would set {access_user} default shell to {target_path}")
@@ -160,7 +160,7 @@ def _apply_terminal(ssh: SSHManager, baseline: dict[str, Any], *, dry_run: bool 
                     console.print(f"  [green]✓[/green] terminal: TERM already set to {terminal}")
                 else:
                     console.print(f"  [green]✓[/green] terminal: TERM already set to {terminal}")
-                return True
+                return False
             break
 
     if dry_run:

@@ -28,6 +28,7 @@
 | `config` | Configuration portability | Resolve active paths (`path`) and export/import config bundles (`export`, `import`) with dry-run & `--force` support |
 | `state` | SQLite runtime state & audit | Query operational audit logs (`audit`) and time-series resource telemetry (`history`) from `~/.config/cstation/state.db` |
 | `lint` / `check` | Pre-flight schema validator | Offline configuration validation and diagnostics before applying infrastructure changes |
+| `doctor` | Local environment diagnostics | Verify Python 3.13+, `ssh`/`rsync`/`git`/`docker` binaries, secret file permissions, SSH keys, and `state.db` integrity (`--output json`, `--strict`) |
 | `server` | Server & Ansible subcommands | Inventory management, SSH key setup, server status checks, and playbook execution |
 | `completion` | Shell auto-completion | Install or display shell completion scripts (`install`, `show`) for `zsh`, `bash`, and `fish` |
 

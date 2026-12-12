@@ -12,6 +12,7 @@ from cstation.ssh import SSHManager
 from cstation.config import get_vps_secrets
 from cstation.models import VPSConfig, ContainerConfig
 from cstation.output import OutputFormat, print_formatted
+from cstation.completions import complete_vps_name, complete_container_name
 from cstation.commands.vps.main import _resolve_vps_dir, _load_vps_config, _ssh_from_config
 from .services.registry import get_service, available_services
 from .services.image_service import ImageService
@@ -176,9 +177,20 @@ def _resolve_secrets(
 
 @docker_app.command("plan")
 def docker_plan(
-    vps: str = typer.Argument(..., help="VPS name or directory path"),
+    vps: str = typer.Argument(..., help="VPS name or directory path", autocompletion=complete_vps_name),
     container: Optional[str] = typer.Option(
-        None, "--container", "-c", "--service", "-s", help="Plan a single container"
+        None,
+        "--container",
+        "-c",
+        "--service",
+        "-s",
+        help="Plan a single container",
+        autocompletion=complete_container_name,
+    ),
+    detailed_exitcode: bool = typer.Option(
+        False,
+        "--detailed-exitcode",
+        help="Exit with code 2 if changes are detected (0 = no changes, 1 = error)",
     ),
 ) -> None:
     """Dry-run: show what would change for container services."""
@@ -233,13 +245,21 @@ def docker_plan(
 
     ImageService.reset_traefik_conf_dir()
     console.print(f"\n[dim]Run 'cstation docker apply {identity_name}' to deploy changes.[/dim]")
+    if detailed_exitcode and has_changes:
+        raise typer.Exit(2)
 
 
 @docker_app.command("apply")
 def docker_apply(
-    vps: str = typer.Argument(..., help="VPS name or directory path"),
+    vps: str = typer.Argument(..., help="VPS name or directory path", autocompletion=complete_vps_name),
     container: Optional[str] = typer.Option(
-        None, "--container", "-c", "--service", "-s", help="Deploy a single container"
+        None,
+        "--container",
+        "-c",
+        "--service",
+        "-s",
+        help="Deploy a single container",
+        autocompletion=complete_container_name,
     ),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
     prune: bool = typer.Option(False, "--prune", help="Remove undeclared running containers"),
@@ -304,9 +324,15 @@ def docker_apply(
 
 @docker_app.command("upgrade")
 def docker_upgrade(
-    vps: str = typer.Argument(..., help="VPS name or directory path"),
+    vps: str = typer.Argument(..., help="VPS name or directory path", autocompletion=complete_vps_name),
     container: Optional[str] = typer.Option(
-        None, "--container", "-c", "--service", "-s", help="Upgrade a single container"
+        None,
+        "--container",
+        "-c",
+        "--service",
+        "-s",
+        help="Upgrade a single container",
+        autocompletion=complete_container_name,
     ),
     backup: bool = typer.Option(
         True, "--backup/--no-backup", help="Snapshot image and declared backup_paths before upgrading"
@@ -390,9 +416,15 @@ def docker_upgrade(
 
 @docker_app.command("rollback")
 def docker_rollback(
-    vps: str = typer.Argument(..., help="VPS name or directory path"),
+    vps: str = typer.Argument(..., help="VPS name or directory path", autocompletion=complete_vps_name),
     container: str = typer.Option(
-        ..., "--container", "-c", "--service", "-s", help="Container service name to roll back"
+        ...,
+        "--container",
+        "-c",
+        "--service",
+        "-s",
+        help="Container service name to roll back",
+        autocompletion=complete_container_name,
     ),
     snapshot: Optional[str] = typer.Option(
         None, "--snapshot", help="Specific snapshot timestamp to restore (defaults to latest)"
@@ -480,9 +512,15 @@ def docker_rollback(
 
 @docker_app.command("status")
 def docker_status(
-    vps: str = typer.Argument(..., help="VPS name or directory path"),
+    vps: str = typer.Argument(..., help="VPS name or directory path", autocompletion=complete_vps_name),
     container: Optional[str] = typer.Option(
-        None, "--container", "-c", "--service", "-s", help="Show a single container"
+        None,
+        "--container",
+        "-c",
+        "--service",
+        "-s",
+        help="Show a single container",
+        autocompletion=complete_container_name,
     ),
     output: OutputFormat = typer.Option(
         OutputFormat.TABLE,
@@ -619,8 +657,10 @@ def _import_single_container(
 
 @docker_app.command("import")
 def docker_import(
-    vps: str = typer.Argument(..., help="VPS name or directory path"),
-    container: Optional[str] = typer.Argument(None, help="Container name or ID to import"),
+    vps: str = typer.Argument(..., help="VPS name or directory path", autocompletion=complete_vps_name),
+    container: Optional[str] = typer.Argument(
+        None, help="Container name or ID to import", autocompletion=complete_container_name
+    ),
     name: Optional[str] = typer.Option(None, "--name", "-n", help="Name for the generated fragment file"),
     force: bool = typer.Option(False, "--force", help="Overwrite existing fragment file"),
     all: bool = typer.Option(False, "--all", help="Import all running containers"),
@@ -732,8 +772,8 @@ def _find_container_yaml(vps_dir: Path, container: str) -> Optional[Path]:
 @docker_app.command("rm")
 @docker_app.command("remove", hidden=True)
 def docker_remove(
-    vps: str = typer.Argument(..., help="VPS name or directory path"),
-    container: str = typer.Argument(..., help="Container service name to remove"),
+    vps: str = typer.Argument(..., help="VPS name or directory path", autocompletion=complete_vps_name),
+    container: str = typer.Argument(..., help="Container service name to remove", autocompletion=complete_container_name),
     volumes: bool = typer.Option(
         False, "--volumes", "-v", help="Also remove named volumes associated with the container stack"
     ),

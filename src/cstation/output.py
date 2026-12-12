@@ -6,12 +6,14 @@ Supports table (human-readable), json, and yaml output formats.
 from __future__ import annotations
 
 import json
+import sys
 from enum import Enum
 from typing import Any, Callable, Optional
 import yaml
 from rich.console import Console
 
 console = Console()
+err_console = Console(stderr=True)
 
 
 class OutputFormat(str, Enum):
@@ -43,3 +45,20 @@ def print_formatted(
             table_renderer()
         else:
             console.print(data)
+
+
+def print_error(
+    message: str,
+    *,
+    output_format: OutputFormat | str = OutputFormat.TABLE,
+    code: Optional[str] = None,
+) -> None:
+    """Write an error message to stderr as JSON or formatted Rich text."""
+    fmt = OutputFormat(output_format) if isinstance(output_format, str) else output_format
+    if fmt == OutputFormat.JSON:
+        payload: dict[str, Any] = {"ok": False, "error": message}
+        if code:
+            payload["code"] = code
+        sys.stderr.write(json.dumps(payload) + "\n")
+    else:
+        err_console.print(f"[red]✗[/red] {message}")

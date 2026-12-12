@@ -13,6 +13,7 @@ from rich.table import Table
 from cstation.models import DockerImageConfig
 from cstation.output import OutputFormat, print_formatted
 from cstation.config import get_config, CSTATION_IMAGES_DIR
+from cstation.completions import complete_image_name
 
 console = Console()
 
@@ -140,7 +141,9 @@ def image_list(
 
 @image_app.command("build")
 def image_build(
-    name: str = typer.Argument(..., help="Image name (e.g. synercatalyst-odoo.13.0)"),
+    name: str = typer.Argument(
+        ..., help="Image name (e.g. synercatalyst-odoo.13.0)", autocompletion=complete_image_name
+    ),
     tag: str = typer.Option("latest", "--tag", "-t", help="Image tag"),
     platform: Optional[str] = typer.Option(None, "--platform", "-p", help="Override platforms (e.g. linux/arm64)"),
     push: bool = typer.Option(True, "--push/--no-push", help="Push after build"),

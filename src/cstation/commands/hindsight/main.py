@@ -14,6 +14,7 @@ from rich.table import Table
 from cstation.config import CSTATION_VPS_DIR
 from cstation.commands.vps.main import _resolve_vps_dir, _load_vps_config, _ssh_from_config
 from cstation.output import OutputFormat, print_formatted
+from cstation.completions import complete_vps_name
 
 console = Console()
 
@@ -50,7 +51,9 @@ def _find_vps_dir(vps_name: str) -> Path:
 
 @hindsight_app.command("backup")
 def hindsight_backup(
-    vps: str = typer.Argument(..., help="VPS name or directory (e.g. sg07 or sg07.ansis.com.sg)"),
+    vps: str = typer.Argument(
+        ..., help="VPS name or directory (e.g. sg07 or sg07.ansis.com.sg)", autocompletion=complete_vps_name
+    ),
     dest: Optional[Path] = typer.Option(
         None, "--dest", "-d", help="Local directory to store the backup dump (default: ~/.hermes/backups/hindsight)"
     ),
@@ -151,7 +154,9 @@ def hindsight_backup(
 
 @hindsight_app.command("status")
 def hindsight_status(
-    vps: str = typer.Argument(..., help="VPS name or directory (e.g. sg07 or sg07.ansis.com.sg)"),
+    vps: str = typer.Argument(
+        ..., help="VPS name or directory (e.g. sg07 or sg07.ansis.com.sg)", autocompletion=complete_vps_name
+    ),
     output: OutputFormat = typer.Option(
         OutputFormat.TABLE,
         "--output",

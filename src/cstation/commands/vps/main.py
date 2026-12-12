@@ -29,6 +29,7 @@ from cstation.config import get_config, CSTATION_VPS_DIR
 from cstation.ssh import SSHManager
 from cstation.models import VPSConfig
 from cstation.output import OutputFormat, print_formatted
+from cstation.completions import complete_vps_name
 from cstation.state import record_audit
 from cstation.providers.hetzner import HetznerProvider
 from cstation.providers.vultr import VultrProvider
@@ -592,7 +593,9 @@ from cstation.facts import load_cached_facts, save_cached_facts, format_facts_su
 @vps_app.command("status")
 def vps_status(
     target: str = typer.Argument(
-        ..., help="VPS name (e.g. sg01.synercatalyst.com) or target in the form <provider>/<account>:<id>"
+        ...,
+        help="VPS name (e.g. sg01.synercatalyst.com) or target in the form <provider>/<account>:<id>",
+        autocompletion=complete_vps_name,
     ),
     provider: Optional[str] = typer.Option(None, "--provider"),
     account: Optional[str] = typer.Option(None, "--account"),
@@ -864,6 +867,12 @@ def vps_plan(
     vps: str = typer.Argument(
         ...,
         help="VPS name or directory path (e.g. eu01.synercatalyst.com or ~/.config/cstation/vps/eu01.synercatalyst.com)",
+        autocompletion=complete_vps_name,
+    ),
+    detailed_exitcode: bool = typer.Option(
+        False,
+        "--detailed-exitcode",
+        help="Exit with code 2 if changes are detected (0 = no changes, 1 = error)",
     ),
 ) -> None:
     """
@@ -889,54 +898,60 @@ def vps_plan(
         os_id = data.get("facts", {}).get("os", {}).get("id", "")
         pkg_mgr = _detect_package_manager(ssh, os_id)
 
+    has_changes = False
+
     console.print("[bold]Phase 1: Upgrade All Packages[/bold]")
-    _apply_upgrade_all(ssh, baseline, pkg_mgr, dry_run=True)
+    has_changes |= bool(_apply_upgrade_all(ssh, baseline, pkg_mgr, dry_run=True))
 
     console.print("\n[bold]Phase 2: Packages[/bold]")
-    _apply_packages(ssh, baseline, pkg_mgr, dry_run=True)
+    has_changes |= bool(_apply_packages(ssh, baseline, pkg_mgr, dry_run=True))
 
     console.print("\n[bold]Phase 3: Shell[/bold]")
-    _apply_shell(ssh, baseline, dry_run=True)
+    has_changes |= bool(_apply_shell(ssh, baseline, dry_run=True))
 
     console.print("\n[bold]Phase 4: Terminal[/bold]")
-    _apply_terminal(ssh, baseline, dry_run=True)
+    has_changes |= bool(_apply_terminal(ssh, baseline, dry_run=True))
 
     console.print("\n[bold]Phase 5: SSH Daemon[/bold]")
     sshd_cfg = baseline.get("sshd", {})
     if not sshd_cfg:
         console.print("  [dim]sshd: no configuration specified[/dim]")
     else:
-        _apply_sshd(ssh, sshd_cfg, dry_run=True)
+        has_changes |= bool(_apply_sshd(ssh, sshd_cfg, dry_run=True))
 
     console.print("\n[bold]Phase 6: Firewall[/bold]")
     fw_cfg = baseline.get("firewall", {})
     if not fw_cfg:
         console.print("  [dim]firewall: no configuration specified[/dim]")
     else:
-        _apply_firewall(ssh, fw_cfg, dry_run=True)
+        has_changes |= bool(_apply_firewall(ssh, fw_cfg, dry_run=True))
 
     console.print("\n[bold]Phase 7: Swap[/bold]")
-    _apply_swap(ssh, baseline.get("swap", {}), dry_run=True)
+    has_changes |= bool(_apply_swap(ssh, baseline.get("swap", {}), dry_run=True))
 
     console.print("\n[bold]Phase 8: Kernel Tuning + Journald[/bold]")
-    _apply_tuning(ssh, baseline.get("tuning", {}), data.get("os", {}).get("journald", {}), dry_run=True)
+    has_changes |= bool(
+        _apply_tuning(ssh, baseline.get("tuning", {}), data.get("os", {}).get("journald", {}), dry_run=True)
+    )
 
     console.print("\n[bold]Phase 9: Fail2Ban[/bold]")
-    _apply_fail2ban(ssh, baseline.get("fail2ban", {}), dry_run=True)
+    has_changes |= bool(_apply_fail2ban(ssh, baseline.get("fail2ban", {}), dry_run=True))
 
     console.print("\n[bold]Phase 10: Hostname[/bold]")
-    _apply_hostname(ssh, data.get("os", {}).get("hostname"), dry_run=True)
+    has_changes |= bool(_apply_hostname(ssh, data.get("os", {}).get("hostname"), dry_run=True))
 
     console.print("\n[bold]Phase 11: Docker Daemon[/bold]")
-    _apply_docker_daemon(ssh, docker_config.get("daemon", {}), dry_run=True)
+    has_changes |= bool(_apply_docker_daemon(ssh, docker_config.get("daemon", {}), dry_run=True))
 
     console.print("\n[bold]Phase 12: Docker Networks[/bold]")
-    _apply_docker_networks(ssh, docker_config.get("networks", []), dry_run=True)
+    has_changes |= bool(_apply_docker_networks(ssh, docker_config.get("networks", []), dry_run=True))
 
     console.print("\n[bold]Phase 13: Docker Directories[/bold]")
-    _apply_docker_directories(ssh, docker_config.get("directories", []), dry_run=True)
+    has_changes |= bool(_apply_docker_directories(ssh, docker_config.get("directories", []), dry_run=True))
 
     console.print("\n[dim]Run 'cstation vps apply <vps>' to execute these changes.[/dim]")
+    if detailed_exitcode and has_changes:
+        raise typer.Exit(2)
 
 
 @vps_app.command("apply")
@@ -944,6 +959,7 @@ def vps_apply(
     vps: str = typer.Argument(
         ...,
         help="VPS name or directory path (e.g. eu01.synercatalyst.com or ~/.config/cstation/vps/eu01.synercatalyst.com)",
+        autocompletion=complete_vps_name,
     ),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
     phase: Optional[str] = typer.Option(
@@ -1505,7 +1521,7 @@ def _remove_vps_secrets(vps_name: str) -> bool:
 
 @vps_app.command("rm")
 def vps_remove(
-    vps: str = typer.Argument(..., help="VPS name or directory path"),
+    vps: str = typer.Argument(..., help="VPS name or directory path", autocompletion=complete_vps_name),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
     force: bool = typer.Option(False, "--force", "-f", help="Force removal (same as --yes)"),
     skip_check: bool = typer.Option(
@@ -1614,7 +1630,7 @@ def vps_remove(
 
 @vps_app.command("ssh")
 def vps_ssh(
-    vps: str = typer.Argument(..., help="VPS name or directory path"),
+    vps: str = typer.Argument(..., help="VPS name or directory path", autocompletion=complete_vps_name),
     command: Optional[list[str]] = typer.Argument(None, help="Optional remote command to execute"),
 ) -> None:
     """Open an interactive SSH shell or execute a command on the target VPS."""

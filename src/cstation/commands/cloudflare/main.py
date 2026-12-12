@@ -22,6 +22,7 @@ from cstation.config import get_config, CSTATION_DNS_DIR
 from cstation.models import DNSConfig
 from cstation.providers.cloudflare import CloudflareProvider, DNSRecord
 from cstation.output import OutputFormat, print_formatted
+from cstation.completions import complete_dns_domain
 from cstation.providers.errors import ProviderAuthError, ProviderError, ProviderNotFoundError
 
 console = Console()
@@ -252,7 +253,14 @@ def list_zones(
 @cloudflare_app.command("plan")
 def cloudflarePlan(
     domains: Optional[list[str]] = typer.Argument(
-        None, help="Domain(s) to plan. Defaults to all domains in ~/.config/cstation/dns/"
+        None,
+        help="Domain(s) to plan. Defaults to all domains in ~/.config/cstation/dns/",
+        autocompletion=complete_dns_domain,
+    ),
+    detailed_exitcode: bool = typer.Option(
+        False,
+        "--detailed-exitcode",
+        help="Exit with code 2 if DNS drift is detected (0 = no changes, 1 = error)",
     ),
 ) -> None:
     """
@@ -326,11 +334,16 @@ def cloudflarePlan(
         )
         console.print("[dim]Run 'cstation dns apply <domain>' to create/update records.[/dim]")
 
+    if detailed_exitcode and total_changes > 0:
+        raise typer.Exit(2)
+
 
 @cloudflare_app.command("apply")
 def cloudflareApply(
     domains: Optional[list[str]] = typer.Argument(
-        None, help="Domain(s) to apply. Defaults to all domains in ~/.config/cstation/dns/"
+        None,
+        help="Domain(s) to apply. Defaults to all domains in ~/.config/cstation/dns/",
+        autocompletion=complete_dns_domain,
     ),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
     delete: bool = typer.Option(False, "--delete", help="Delete remote records not in dns.yaml"),

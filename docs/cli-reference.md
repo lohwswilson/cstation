@@ -20,6 +20,7 @@
 12. [`cstation config` - Configuration Portability & Migration](#12-cstation-config)
 13. [`cstation state` - SQLite Runtime State, Audit & Metrics](#13-cstation-state)
 14. [`cstation hindsight` - Hindsight AI Memory Service](#14-cstation-hindsight)
+15. [`cstation doctor` - Environment & Config Diagnostics](#15-cstation-doctor)
 
 ---
 
@@ -107,8 +108,9 @@ cstation vps init <target> [OPTIONS]
 Dry-run the 13-phase OS setup pipeline to inspect what changes will be applied.
 
 ```bash
-cstation vps plan <vps-name-or-path>
+cstation vps plan <vps-name-or-path> [OPTIONS]
 ```
+- `--detailed-exitcode`: Exit with code `2` if changes are detected (`0` = no changes, `1` = error).
 
 ### `cstation vps apply`
 Execute the 13-phase setup pipeline over SSH to configure the remote VPS.
@@ -180,6 +182,7 @@ Dry-run container configurations and preview compose changes.
 cstation docker plan <vps> [OPTIONS]
 ```
 - `--service, -s TEXT` / `--container, -c TEXT`: Target a specific container only.
+- `--detailed-exitcode`: Exit with code `2` if changes are detected (`0` = no changes, `1` = error).
 
 ### `cstation docker apply`
 Deploy, update, or restart declared container stacks on the remote VPS.
@@ -282,8 +285,9 @@ cstation dns zones [OPTIONS]
 Dry-run DNS record differences between local YAML definitions and Cloudflare live records.
 
 ```bash
-cstation dns plan <zone-name>
+cstation dns plan <zone-name> [OPTIONS]
 ```
+- `--detailed-exitcode`: Exit with code `2` if DNS drift is detected (`0` = no changes, `1` = error).
 
 ### `cstation dns apply`
 Synchronize declared DNS records to Cloudflare.
@@ -516,3 +520,22 @@ Download remote PostgreSQL backup dump from VPS to local storage and prune older
 # Download latest dump and keep 5 most recent local copies
 cstation hindsight backup sg07.ansis.com.sg --dest ~/.hermes/backups/hindsight --keep 5
 ```
+
+---
+
+## 15. `cstation doctor`
+
+Diagnose the local CLI environment, required binaries (`ssh`, `rsync`, `git`, `docker`/`podman`), `~/.config/cstation/` secret file permissions, configured SSH key paths, and `state.db` SQLite integrity.
+
+```bash
+# Human-readable diagnostic table
+cstation doctor
+
+# Machine-readable JSON report
+cstation doctor --output json
+
+# Fail with exit code 1 if any warnings are found
+cstation doctor --strict
+```
+- `--output, -o [table|json|yaml]`: Output format (default: `table`).
+- `--strict`: Exit with code `1` if any warnings (`warn`) are reported.
