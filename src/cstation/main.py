@@ -133,6 +133,20 @@ LAZY_COMMANDS: dict[str, LazyCommandSpec] = {
         "Migrate legacy ~/.config/cstation/ YAML and state.db into SQLite",
         "Operations & State",
     ),
+    "workspace": LazyCommandSpec(
+        "cstation.commands.workspace.main",
+        "workspace_app",
+        "group",
+        "Manage isolated CStation workspaces in SQLite",
+        "Operations & State",
+    ),
+    "secret": LazyCommandSpec(
+        "cstation.commands.secret.main",
+        "secret_app",
+        "group",
+        "Manage AES-256-GCM encrypted secrets in SQLite",
+        "Operations & State",
+    ),
     # CLI Utilities
     "version": LazyCommandSpec(
         "cstation.commands.version.main",
@@ -308,8 +322,20 @@ def main_callback(
     ctx: typer.Context,
     version: bool = typer.Option(None, "--version", callback=version_callback, is_eager=True),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Show configuration loading details"),
+    workspace: Optional[str] = typer.Option(
+        None,
+        "--workspace",
+        "-w",
+        envvar="CSTATION_WORKSPACE",
+        help="Active CStation workspace",
+    ),
 ) -> None:
     """Infrastructure Management CLI for DevOps"""
+    if workspace is not None or "cstation.core.runtime" in sys.modules:
+        from .core.runtime import set_active_workspace
+
+        set_active_workspace(workspace)
+
     if ctx.invoked_subcommand is None:
         ctx.get_help()
         raise typer.Exit(0)

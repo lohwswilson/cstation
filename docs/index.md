@@ -31,6 +31,8 @@
 | `doctor` | Local environment diagnostics | Verify Python 3.15+, `ssh`/`rsync`/`git`/`docker` binaries, secret file permissions, SSH keys, and `state.db` integrity (`--output json`, `--strict`) |
 | `module` | Modular plugin manager | List, inspect, enable, disable (with dependency guard), and scaffold CStation modules (`list`, `info`, `enable`, `disable`, `scaffold`) |
 | `migrate` | SQLite store migration | Non-destructively import legacy `~/.config/cstation/` YAML, secrets, and `state.db` history into SQLite WAL (`--dry-run`, `--output json`) |
+| `workspace` | Multi-workspace manager | Create, list, switch (`use`), and remove isolated SQLite workspaces (`list`, `create`, `use`, `rm`) |
+| `secret` | Encrypted secrets vault | Store and manage AES-256-GCM encrypted credentials (`init-key`, `list`, `set`, `get`, `rm`) |
 | `completion` | Shell auto-completion | Install or display shell completion scripts (`install`, `show`) for `zsh`, `bash`, and `fish` |
 
 ---

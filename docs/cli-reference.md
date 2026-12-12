@@ -20,6 +20,10 @@
 13. [`cstation state` - SQLite Runtime State, Audit & Metrics](#13-cstation-state)
 14. [`cstation hindsight` - Hindsight AI Memory Service](#14-cstation-hindsight)
 15. [`cstation doctor` - Environment & Config Diagnostics](#15-cstation-doctor)
+16. [`cstation module` - Modular Capability Manager](#16-cstation-module)
+17. [`cstation migrate` - Legacy YAML to SQLite Migration](#17-cstation-migrate)
+18. [`cstation workspace` - Multi-Workspace Management](#18-cstation-workspace)
+19. [`cstation secret` - AES-256-GCM Encrypted Secrets Vault](#19-cstation-secret)
 
 ---
 
@@ -515,3 +519,55 @@ cstation doctor --strict
 ```
 - `--output, -o [table|json|yaml]`: Output format (default: `table`).
 - `--strict`: Exit with code `1` if any warnings (`warn`) are reported.
+
+---
+
+## 16. `cstation module`
+
+Discover, enable/disable per workspace (with topological `depends` ordering and reverse-dependency guard), and scaffold external modules.
+
+```bash
+cstation module list --output json
+cstation module info odoo
+cstation module enable proxmox
+cstation module disable github
+cstation module scaffold tailscale --name "Tailscale Mesh" --depend vps
+```
+
+---
+
+## 17. `cstation migrate`
+
+Non-destructively import legacy `~/.config/cstation/` YAML files, `.env`, `netcup-oauth.json`, `.facts.json`, and `state.db` into the SQLite WAL database.
+
+```bash
+cstation migrate --dry-run
+cstation migrate --workspace default --output json
+```
+
+---
+
+## 18. `cstation workspace`
+
+Manage isolated infrastructure workspaces inside `cstation.db` (switch globally via `--workspace / -w` or `CSTATION_WORKSPACE`).
+
+```bash
+cstation workspace list
+cstation workspace create ANSIS --description "ANSIS Production" --default
+cstation workspace use default
+cstation workspace rm ANSIS --yes
+```
+
+---
+
+## 19. `cstation secret`
+
+Manage AES-256-GCM encrypted credentials stored in SQLite (master key in OS Keychain or `CSTATION_MASTER_KEY`).
+
+```bash
+cstation secret init-key --print-only
+cstation secret set api_token --scope provider --ref cloudflare
+cstation secret list --output json
+cstation secret get api_token --scope provider --ref cloudflare --reveal
+cstation secret rm api_token --scope provider --ref cloudflare
+```

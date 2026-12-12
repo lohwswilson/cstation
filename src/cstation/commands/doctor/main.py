@@ -205,6 +205,77 @@ def run_doctor_checks() -> list[dict[str, Any]]:
     else:
         checks.append(_check_item("state_db", "info", f"{db_path} (not initialized yet)"))
 
+    # 8. Core SQLite WAL database (cstation.db)
+    from cstation.core.db import get_core_db_path
+    from cstation.core.modules import ModuleRegistry
+    from cstation.core.vault import ENV_MASTER_KEY, EnvKeyProvider
+
+    core_db_path = get_core_db_path()
+    if core_db_path.exists():
+        try:
+            conn = sqlite3.connect(f"file:{core_db_path}?mode=ro", uri=True, timeout=5.0)
+            try:
+                qc = conn.execute("PRAGMA quick_check;").fetchone()
+                ver_row = conn.execute("SELECT MAX(version) FROM schema_migrations;").fetchone()
+            finally:
+                conn.close()
+            qc_val = qc[0] if qc else "unknown"
+            schema_ver = ver_row[0] if ver_row and ver_row[0] is not None else 0
+            if qc_val == "ok":
+                checks.append(_check_item("core_db", "ok", f"{core_db_path} (schema v{schema_ver}, integrity ok)"))
+            else:
+                checks.append(
+                    _check_item(
+                        "core_db",
+                        "fail",
+                        f"{core_db_path} integrity check returned {qc_val}",
+                        "Inspect or restore cstation.db",
+                    )
+                )
+        except Exception as e:
+            checks.append(_check_item("core_db", "fail", f"{core_db_path}: {e}", "Inspect cstation.db integrity"))
+    else:
+        checks.append(
+            _check_item(
+                "core_db",
+                "info",
+                f"{core_db_path} (not initialized yet)",
+                "Run 'cstation migrate' to import legacy config",
+            )
+        )
+
+    # 9. Vault master key status (non-interactive check)
+    try:
+        env_key = EnvKeyProvider().get_key()
+        if env_key is not None:
+            checks.append(_check_item("vault_key", "ok", f"{ENV_MASTER_KEY} configured"))
+        else:
+            checks.append(
+                _check_item(
+                    "vault_key",
+                    "info",
+                    f"{ENV_MASTER_KEY} not set (uses OS Keychain when unlocked)",
+                    "Run 'cstation secret init-key' to initialize",
+                )
+            )
+    except Exception as e:
+        checks.append(_check_item("vault_key", "warn", f"Invalid {ENV_MASTER_KEY}: {e}"))
+
+    # 10. Discovered modules
+    try:
+        manifests = ModuleRegistry(include_entry_points=False).discover()
+        builtin_cnt = sum(1 for m in manifests.values() if m.source == "builtin")
+        ext_cnt = len(manifests) - builtin_cnt
+        checks.append(
+            _check_item(
+                "modules",
+                "ok",
+                f"{len(manifests)} module(s) discovered ({builtin_cnt} builtin, {ext_cnt} external)",
+            )
+        )
+    except Exception as e:
+        checks.append(_check_item("modules", "warn", f"Module discovery error: {e}"))
+
     return checks
 
 
