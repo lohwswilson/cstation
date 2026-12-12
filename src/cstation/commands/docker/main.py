@@ -302,6 +302,182 @@ def docker_apply(
     console.print(f"[green]✓[/green] Docker apply complete for [bold]{identity_name}[/bold]")
 
 
+@docker_app.command("upgrade")
+def docker_upgrade(
+    vps: str = typer.Argument(..., help="VPS name or directory path"),
+    container: Optional[str] = typer.Option(
+        None, "--container", "-c", "--service", "-s", help="Upgrade a single container"
+    ),
+    backup: bool = typer.Option(
+        True, "--backup/--no-backup", help="Snapshot image and declared backup_paths before upgrading"
+    ),
+    max_backup_mb: int = typer.Option(
+        500, "--max-backup-mb", help="Maximum total size (MB) for cold data backups"
+    ),
+    keep_snapshots: int = typer.Option(
+        3, "--keep-snapshots", help="Number of rollback snapshots to keep per container"
+    ),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show actions without executing"),
+) -> None:
+    """Pull latest images and recreate declared container services."""
+    vps_dir = _resolve_vps_dir(Path(vps))
+    vps_data = _load_vps_config(vps_dir)
+    identity_name = vps_data.identity.name
+    console.print(f"\n[bold]Docker Upgrade: {identity_name}[/bold] [dim]({vps_dir}/)[/dim]\n")
+
+    fragments = _load_fragments(vps_dir, container)
+    if not fragments:
+        if container:
+            console.print(f"[red]✗[/red] Container '{container}' not found in {vps_dir}")
+            raise typer.Exit(1)
+        console.print("[dim]No enabled container fragments found.[/dim]")
+        raise typer.Exit(0)
+
+    enabled_fragments = [(n, d) for n, d, s in fragments if s == "enabled"]
+    if not enabled_fragments:
+        console.print("[dim]No enabled services to upgrade.[/dim]")
+        raise typer.Exit(0)
+
+    if dry_run:
+        console.print("[bold yellow]Dry-run mode — actions that would be performed:[/bold yellow]")
+        for name, data in enabled_fragments:
+            svc = _get_service_instance(name, data.kind, data)
+            svc.upgrade(
+                None,
+                data,
+                dry_run=True,
+                backup=backup,
+                max_backup_mb=max_backup_mb,
+                keep_snapshots=keep_snapshots,
+            )
+        return
+
+    ssh = _ssh_from_config(vps_data)
+    if not _preflight_check(ssh, vps_data):
+        raise typer.Exit(1)
+
+    if not yes:
+        console.print("[yellow]⚠[/yellow] This will pull latest images and recreate containers on the remote VPS:")
+        for name, data in enabled_fragments:
+            console.print(f"  {name} (kind: {data.kind}, image: {data.image})")
+        confirm = typer.confirm("\nProceed?", default=False)
+        if not confirm:
+            console.print("[dim]Aborted.[/dim]")
+            raise typer.Exit(0)
+        console.print()
+
+    failed: list[str] = []
+    for name, data in enabled_fragments:
+        svc = _get_service_instance(name, data.kind, data)
+        ok = svc.upgrade(
+            ssh,
+            data,
+            backup=backup,
+            max_backup_mb=max_backup_mb,
+            keep_snapshots=keep_snapshots,
+        )
+        if ok is False:
+            failed.append(name)
+        console.print()
+
+    if failed:
+        console.print(f"[red]✗[/red] Docker upgrade failed for: {', '.join(failed)}")
+        raise typer.Exit(1)
+
+    console.print(f"[green]✓[/green] Docker upgrade complete for [bold]{identity_name}[/bold]")
+
+
+@docker_app.command("rollback")
+def docker_rollback(
+    vps: str = typer.Argument(..., help="VPS name or directory path"),
+    container: str = typer.Option(
+        ..., "--container", "-c", "--service", "-s", help="Container service name to roll back"
+    ),
+    snapshot: Optional[str] = typer.Option(
+        None, "--snapshot", help="Specific snapshot timestamp to restore (defaults to latest)"
+    ),
+    list_snapshots: bool = typer.Option(
+        False, "--list", "-l", help="List available rollback snapshots"
+    ),
+    output: OutputFormat = typer.Option(
+        OutputFormat.TABLE, "--output", "-o", help="Output format for --list: table, json, or yaml"
+    ),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show actions without executing"),
+) -> None:
+    """List snapshots or roll back a container to a previous upgrade snapshot."""
+    vps_dir = _resolve_vps_dir(Path(vps))
+    vps_data = _load_vps_config(vps_dir)
+    identity_name = vps_data.identity.name
+
+    fragments = _load_fragments(vps_dir, container)
+    if not fragments:
+        if list_snapshots and output == OutputFormat.JSON:
+            import json as jsonlib
+
+            print(jsonlib.dumps({"error": f"Container '{container}' not found in {vps_dir}"}))
+        else:
+            console.print(f"[red]✗[/red] Container '{container}' not found in {vps_dir}")
+        raise typer.Exit(1)
+
+    name, data, _status = fragments[0]
+    svc = _get_service_instance(name, data.kind, data)
+    ssh = _ssh_from_config(vps_data)
+
+    if list_snapshots:
+        snaps = svc.list_snapshots(ssh, data)
+
+        def render_snapshots_table():
+            table = Table(title=f"Rollback Snapshots: {container} on {identity_name}")
+            table.add_column("Timestamp", style="cyan")
+            table.add_column("Image")
+            table.add_column("Rollback Tag")
+            table.add_column("Data Backups")
+            for s in snaps:
+                paths = s.get("backed_up_paths") or []
+                paths_desc = f"{len(paths)}: " + ", ".join(p.get("host_path", "") for p in paths) if paths else "none"
+                table.add_row(
+                    s.get("timestamp", ""),
+                    s.get("image", ""),
+                    s.get("rollback_image_tag", "") or s.get("previous_image_id", "")[:19],
+                    paths_desc,
+                )
+            console.print(table)
+
+        print_formatted(snaps, format_type=output, table_renderer=render_snapshots_table)
+        return
+
+    console.print(f"\n[bold]Docker Rollback: {container} on {identity_name}[/bold]\n")
+
+    if dry_run:
+        console.print("[bold yellow]Dry-run mode — actions that would be performed:[/bold yellow]")
+        ok = svc.rollback(ssh, data, snapshot=snapshot, dry_run=True)
+        if not ok:
+            raise typer.Exit(1)
+        return
+
+    if not _preflight_check(ssh, vps_data):
+        raise typer.Exit(1)
+
+    if not yes:
+        console.print(
+            f"[yellow]⚠[/yellow] This will stop [bold]{container}[/bold] on [bold]{identity_name}[/bold] "
+            f"and restore snapshot [bold]{snapshot or 'latest'}[/bold]."
+        )
+        confirm = typer.confirm("\nProceed with rollback?", default=False)
+        if not confirm:
+            console.print("[dim]Aborted.[/dim]")
+            raise typer.Exit(0)
+        console.print()
+
+    ok = svc.rollback(ssh, data, snapshot=snapshot, dry_run=False)
+    if not ok:
+        raise typer.Exit(1)
+
+    console.print(f"\n[green]✓[/green] Rollback complete for [bold]{container}[/bold] on [bold]{identity_name}[/bold]")
+
+
 @docker_app.command("status")
 def docker_status(
     vps: str = typer.Argument(..., help="VPS name or directory path"),

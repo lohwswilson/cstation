@@ -1418,3 +1418,454 @@ def test_render_compose_ulimits():
         "nproc": 65535,
     }
 
+
+def test_image_service_upgrade_pull_and_up():
+    from cstation.commands.docker.services.image_service import ImageService
+    from cstation.models import ContainerConfig
+
+    recorded_commands: list[str] = []
+
+    class MockSSH:
+        def run(self, command, hide=True, sudo=False):
+            recorded_commands.append(command)
+            return type("R", (), {"stdout": "", "stderr": "", "exited": 0})()
+
+    svc = ImageService()
+    svc.name = "US02_portainer"
+    cfg = ContainerConfig(name="US02_portainer", image="portainer/portainer-ce:latest")
+    assert svc.upgrade(MockSSH(), cfg, backup=False) is True
+    assert recorded_commands == [
+        "docker compose -f /var/lib/US02_portainer/docker-compose.yml pull",
+        "docker compose -f /var/lib/US02_portainer/docker-compose.yml up -d",
+        "docker inspect --format '{{.State.Status}}' US02_portainer 2>/dev/null",
+    ]
+
+    recorded_commands.clear()
+    cfg_custom = ContainerConfig(
+        name="US02_portainer",
+        image="portainer/portainer-ce:latest",
+        compose_dir="/var/lib/portainer",
+    )
+    assert svc.upgrade(MockSSH(), cfg_custom, backup=False) is True
+    assert recorded_commands == [
+        "docker compose -f /var/lib/portainer/docker-compose.yml pull",
+        "docker compose -f /var/lib/portainer/docker-compose.yml up -d",
+        "docker inspect --format '{{.State.Status}}' US02_portainer 2>/dev/null",
+    ]
+
+
+def test_image_service_upgrade_pull_failure_aborts_up():
+    from cstation.commands.docker.services.image_service import ImageService
+    from cstation.models import ContainerConfig
+
+    recorded_commands: list[str] = []
+
+    class MockSSH:
+        def run(self, command, hide=True, sudo=False):
+            recorded_commands.append(command)
+            return type("R", (), {"stdout": "", "stderr": "network error", "exited": 1})()
+
+    svc = ImageService()
+    svc.name = "US02_portainer"
+    cfg = ContainerConfig(name="US02_portainer", image="portainer/portainer-ce:latest")
+    assert svc.upgrade(MockSSH(), cfg, backup=False) is False
+    assert len(recorded_commands) == 1
+    assert "pull" in recorded_commands[0]
+
+
+def test_image_service_upgrade_dry_run():
+    from cstation.commands.docker.services.image_service import ImageService
+    from cstation.models import ContainerConfig
+
+    class FailIfCalledSSH:
+        def run(self, *args, **kwargs):
+            raise AssertionError("SSH should not be called during dry_run")
+
+    svc = ImageService()
+    svc.name = "US02_portainer"
+    cfg = ContainerConfig(
+        name="US02_portainer",
+        image="portainer/portainer-ce:latest",
+        backup_paths=["/var/lib/portainer/data"],
+    )
+    assert svc.upgrade(FailIfCalledSSH(), cfg, dry_run=True) is True
+
+
+def test_image_service_upgrade_with_backup_and_manifest():
+    import base64
+    import json as jsonlib
+    from cstation.commands.docker.services.image_service import ImageService
+    from cstation.models import ContainerConfig
+
+    recorded_commands: list[str] = []
+
+    class MockSSH:
+        host = "152.53.169.95"
+
+        def run(self, command, hide=True, sudo=False):
+            recorded_commands.append(command)
+            if "docker inspect --format '{{.Image}}'" in command:
+                return type("R", (), {"stdout": "sha256:old123", "stderr": "", "exited": 0})()
+            if "test -S" in command:
+                return type("R", (), {"stdout": "ok", "stderr": "", "exited": 0})()
+            if "du -sm" in command:
+                return type("R", (), {"stdout": "12", "stderr": "", "exited": 0})()
+            if "df -Pm" in command:
+                return type("R", (), {"stdout": "50000", "stderr": "", "exited": 0})()
+            if "docker inspect --format '{{.State.Status}}'" in command:
+                return type("R", (), {"stdout": "running", "stderr": "", "exited": 0})()
+            if "ls -1 /var/backups/cstation/US02_portainer" in command:
+                return type("R", (), {"stdout": "20260101-000000\n20260201-000000\n20260301-000000\n20261212-000000", "stderr": "", "exited": 0})()
+            if "cat /var/backups/cstation/US02_portainer/20260101-000000/manifest.json" in command:
+                return type(
+                    "R",
+                    (),
+                    {
+                        "stdout": jsonlib.dumps({"rollback_image_tag": "cstation-rollback/us02_portainer:20260101-000000"}),
+                        "stderr": "",
+                        "exited": 0,
+                    },
+                )
+            return type("R", (), {"stdout": "", "stderr": "", "exited": 0})()
+
+    svc = ImageService()
+    svc.name = "US02_portainer"
+    cfg = ContainerConfig(
+        name="US02_portainer",
+        image="portainer/portainer-ce:latest",
+        backup_paths=["/var/lib/portainer/data"],
+    )
+    assert svc.upgrade(MockSSH(), cfg, backup=True, max_backup_mb=500, keep_snapshots=3) is True
+
+    tag_idx = next(i for i, c in enumerate(recorded_commands) if "docker tag sha256:old123 cstation-rollback/us02_portainer:" in c)
+    pull_idx = next(i for i, c in enumerate(recorded_commands) if "docker compose -f /var/lib/US02_portainer/docker-compose.yml pull" in c)
+    stop_idx = next(i for i, c in enumerate(recorded_commands) if "docker compose -f /var/lib/US02_portainer/docker-compose.yml stop" in c)
+    cp_idx = next(i for i, c in enumerate(recorded_commands) if "cp -a /var/lib/portainer/data " in c)
+    manifest_idx = next(i for i, c in enumerate(recorded_commands) if "manifest.json" in c and "base64 -d" in c)
+    up_idx = next(i for i, c in enumerate(recorded_commands) if "docker compose -f /var/lib/US02_portainer/docker-compose.yml up -d" in c)
+
+    assert tag_idx < pull_idx < stop_idx < cp_idx < manifest_idx < up_idx
+
+    # Verify manifest JSON payload
+    manifest_cmd = recorded_commands[manifest_idx]
+    b64_part = manifest_cmd.split("echo ", 1)[1].split(" | base64 -d", 1)[0]
+    manifest = jsonlib.loads(base64.b64decode(b64_part).decode())
+    assert manifest["service"] == "US02_portainer"
+    assert manifest["previous_image_id"] == "sha256:old123"
+    assert manifest["rollback_image_tag"].startswith("cstation-rollback/us02_portainer:")
+    assert manifest["backed_up_paths"] == [
+        {"host_path": "/var/lib/portainer/data", "backup_rel": "paths/0", "size_mb": 12}
+    ]
+
+    # Verify pruning removed oldest snapshot and its tag
+    assert any("docker rmi cstation-rollback/us02_portainer:20260101-000000" in c for c in recorded_commands)
+    assert any("rm -rf /var/backups/cstation/US02_portainer/20260101-000000" in c for c in recorded_commands)
+
+
+def test_image_service_upgrade_size_cap_aborts_before_stop():
+    from cstation.commands.docker.services.image_service import ImageService
+    from cstation.models import ContainerConfig
+
+    recorded_commands: list[str] = []
+
+    class MockSSH:
+        def run(self, command, hide=True, sudo=False):
+            recorded_commands.append(command)
+            if "test -S" in command:
+                return type("R", (), {"stdout": "ok", "stderr": "", "exited": 0})()
+            if "du -sm" in command:
+                return type("R", (), {"stdout": "600", "stderr": "", "exited": 0})()
+            return type("R", (), {"stdout": "", "stderr": "", "exited": 0})()
+
+    svc = ImageService()
+    svc.name = "US02_portainer"
+    cfg = ContainerConfig(
+        name="US02_portainer",
+        image="portainer/portainer-ce:latest",
+        backup_paths=["/var/lib/portainer/data"],
+    )
+    assert svc.upgrade(MockSSH(), cfg, backup=True, max_backup_mb=500) is False
+    assert not any(" stop" in c for c in recorded_commands)
+    assert not any(" pull" in c for c in recorded_commands)
+
+
+def test_image_service_upgrade_no_backup_skips_snapshot():
+    from cstation.commands.docker.services.image_service import ImageService
+    from cstation.models import ContainerConfig
+
+    recorded_commands: list[str] = []
+
+    class MockSSH:
+        def run(self, command, hide=True, sudo=False):
+            recorded_commands.append(command)
+            return type("R", (), {"stdout": "", "stderr": "", "exited": 0})()
+
+    svc = ImageService()
+    svc.name = "US02_portainer"
+    cfg = ContainerConfig(
+        name="US02_portainer",
+        image="portainer/portainer-ce:latest",
+        backup_paths=["/var/lib/portainer/data"],
+    )
+    assert svc.upgrade(MockSSH(), cfg, backup=False) is True
+    assert recorded_commands == [
+        "docker compose -f /var/lib/US02_portainer/docker-compose.yml pull",
+        "docker compose -f /var/lib/US02_portainer/docker-compose.yml up -d",
+        "docker inspect --format '{{.State.Status}}' US02_portainer 2>/dev/null",
+    ]
+
+
+def test_image_service_list_snapshots_and_rollback():
+    import json as jsonlib
+    from cstation.commands.docker.services.image_service import ImageService, _SNAP_SEPARATOR
+    from cstation.models import ContainerConfig
+
+    snap_old = {
+        "timestamp": "20261210-010000",
+        "service": "US02_portainer",
+        "image": "portainer/portainer-ce:latest",
+        "previous_image_id": "sha256:old1",
+        "rollback_image_tag": "cstation-rollback/us02_portainer:20261210-010000",
+        "backed_up_paths": [{"host_path": "/var/lib/portainer/data", "backup_rel": "paths/0", "size_mb": 1}],
+    }
+    snap_new = {
+        "timestamp": "20261212-010000",
+        "service": "US02_portainer",
+        "image": "portainer/portainer-ce:latest",
+        "previous_image_id": "sha256:new1",
+        "rollback_image_tag": "cstation-rollback/us02_portainer:20261212-010000",
+        "backed_up_paths": [{"host_path": "/var/lib/portainer/data", "backup_rel": "paths/0", "size_mb": 1}],
+    }
+    manifest_blob = f"{jsonlib.dumps(snap_old)}\n{_SNAP_SEPARATOR}\n{jsonlib.dumps(snap_new)}\n{_SNAP_SEPARATOR}\n"
+
+    recorded_commands: list[str] = []
+
+    class MockSSH:
+        def run(self, command, hide=True, sudo=False):
+            recorded_commands.append(command)
+            if "manifest.json" in command:
+                return type("R", (), {"stdout": manifest_blob, "stderr": "", "exited": 0})()
+            if "docker image inspect" in command:
+                return type("R", (), {"stdout": "ok", "stderr": "", "exited": 0})()
+            return type("R", (), {"stdout": "", "stderr": "", "exited": 0})()
+
+    svc = ImageService()
+    svc.name = "US02_portainer"
+    cfg = ContainerConfig(name="US02_portainer", image="portainer/portainer-ce:latest")
+    snaps = svc.list_snapshots(MockSSH(), cfg)
+    assert [s["timestamp"] for s in snaps] == ["20261212-010000", "20261210-010000"]
+
+    recorded_commands.clear()
+    assert svc.rollback(MockSSH(), cfg) is True
+    assert any("docker compose -f /var/lib/US02_portainer/docker-compose.yml stop" in c for c in recorded_commands)
+    assert any("cp -a /var/backups/cstation/US02_portainer/20261212-010000/paths/0 /var/lib/portainer/data" in c for c in recorded_commands)
+    assert any("docker tag cstation-rollback/us02_portainer:20261212-010000 portainer/portainer-ce:latest" in c for c in recorded_commands)
+    assert any("docker compose -f /var/lib/US02_portainer/docker-compose.yml up -d" in c for c in recorded_commands)
+
+
+def test_image_service_rollback_dry_run():
+    import json as jsonlib
+    from cstation.commands.docker.services.image_service import ImageService, _SNAP_SEPARATOR
+    from cstation.models import ContainerConfig
+
+    snap = {
+        "timestamp": "20261212-010000",
+        "service": "US02_portainer",
+        "image": "portainer/portainer-ce:latest",
+        "previous_image_id": "sha256:new1",
+        "rollback_image_tag": "cstation-rollback/us02_portainer:20261212-010000",
+        "backed_up_paths": [{"host_path": "/var/lib/portainer/data", "backup_rel": "paths/0", "size_mb": 1}],
+    }
+    recorded_commands: list[str] = []
+
+    class MockSSH:
+        def run(self, command, hide=True, sudo=False):
+            recorded_commands.append(command)
+            if "manifest.json" in command:
+                return type("R", (), {"stdout": f"{jsonlib.dumps(snap)}\n{_SNAP_SEPARATOR}\n", "stderr": "", "exited": 0})()
+            raise AssertionError(f"Unexpected mutating command in dry_run: {command}")
+
+    svc = ImageService()
+    svc.name = "US02_portainer"
+    cfg = ContainerConfig(name="US02_portainer", image="portainer/portainer-ce:latest")
+    assert svc.rollback(MockSSH(), cfg, dry_run=True) is True
+    assert len(recorded_commands) == 1
+
+
+def test_docker_rollback_cli_list_json(tmp_path, monkeypatch):
+    import json as jsonlib
+    from cstation.commands.docker.services.image_service import _SNAP_SEPARATOR
+
+    vps_dir = _setup_vps_dir(tmp_path)
+    snap = {
+        "timestamp": "20261212-010000",
+        "service": "portainer",
+        "image": "portainer/portainer-ce:latest",
+        "previous_image_id": "sha256:abc",
+        "rollback_image_tag": "cstation-rollback/portainer:20261212-010000",
+        "backed_up_paths": [],
+    }
+
+    class MockResult:
+        def __init__(self, stdout="", exited=0):
+            self.stdout = stdout
+            self.stderr = ""
+            self.exited = exited
+
+    def mock_run(self, command, hide=True, sudo=False):
+        if "manifest.json" in command:
+            return MockResult(stdout=f"{jsonlib.dumps(snap)}\n{_SNAP_SEPARATOR}\n")
+        return MockResult(stdout="")
+
+    monkeypatch.setattr("cstation.commands.docker.main.SSHManager.run", mock_run)
+    monkeypatch.setattr("cstation.commands.vps.main.SSHManager.run", mock_run)
+
+    r = runner.invoke(app, ["docker", "rollback", str(vps_dir), "-c", "portainer", "--list", "--output", "json"])
+    assert r.exit_code == 0
+    parsed = jsonlib.loads(r.output)
+    assert len(parsed) == 1
+    assert parsed[0]["timestamp"] == "20261212-010000"
+
+
+def test_docker_rollback_cli_yes_and_missing_snapshot(tmp_path, monkeypatch):
+    import json as jsonlib
+    from cstation.commands.docker.services.image_service import _SNAP_SEPARATOR
+
+    vps_dir = _setup_vps_dir(tmp_path)
+    snap = {
+        "timestamp": "20261212-010000",
+        "service": "portainer",
+        "image": "portainer/portainer-ce:latest",
+        "previous_image_id": "sha256:abc",
+        "rollback_image_tag": "cstation-rollback/portainer:20261212-010000",
+        "backed_up_paths": [],
+    }
+
+    class MockResult:
+        def __init__(self, stdout="", exited=0):
+            self.stdout = stdout
+            self.stderr = ""
+            self.exited = exited
+
+    def mock_run(self, command, hide=True, sudo=False):
+        for cmd_pattern, response in MOCK_DOCKER_RESPONSES.items():
+            if cmd_pattern in command:
+                return MockResult(stdout=response)
+        if "manifest.json" in command:
+            return MockResult(stdout=f"{jsonlib.dumps(snap)}\n{_SNAP_SEPARATOR}\n")
+        if "docker image inspect" in command:
+            return MockResult(stdout="ok")
+        return MockResult(stdout="")
+
+    monkeypatch.setattr("cstation.commands.docker.main.SSHManager.run", mock_run)
+    monkeypatch.setattr("cstation.commands.vps.main.SSHManager.run", mock_run)
+
+    ok_res = runner.invoke(app, ["docker", "rollback", str(vps_dir), "-c", "portainer", "--yes"])
+    assert ok_res.exit_code == 0
+    assert "rollback complete" in ok_res.output.lower()
+
+    miss_res = runner.invoke(
+        app, ["docker", "rollback", str(vps_dir), "-c", "portainer", "--snapshot", "19990101-000000", "--yes"]
+    )
+    assert miss_res.exit_code == 1
+    assert "not found" in miss_res.output.lower()
+
+
+def test_image_service_plan_no_trailing_newline_drift():
+    from cstation.commands.docker.services.image_service import ImageService
+    from cstation.models import ContainerConfig
+
+    svc = ImageService()
+    svc.name = "US02_portainer"
+    cfg = ContainerConfig(
+        name="US02_portainer",
+        image="portainer/portainer-ce:latest",
+        env={"PORTAINER_LOG_LEVEL": "INFO"},
+    )
+    desired_compose = svc._render_compose(cfg)
+    desired_env = svc._render_env(cfg)
+
+    class MockSSH:
+        def run(self, command, hide=True, sudo=False):
+            if "test -d" in command:
+                return type("R", (), {"stdout": "exists", "stderr": "", "exited": 0})()
+            if "cat /var/lib/US02_portainer/docker-compose.yml" in command:
+                return type("R", (), {"stdout": desired_compose, "stderr": "", "exited": 0})()
+            if "cat /var/lib/US02_portainer/.env" in command:
+                return type("R", (), {"stdout": desired_env, "stderr": "", "exited": 0})()
+            if "docker compose -f" in command and "ps -q" in command:
+                return type("R", (), {"stdout": "abc123", "stderr": "", "exited": 0})()
+            return type("R", (), {"stdout": "", "stderr": "", "exited": 0})()
+
+    actions = svc.plan(MockSSH(), cfg)
+    assert actions == []
+
+
+def test_docker_upgrade_cli_dry_run(tmp_path):
+    vps_dir = _setup_vps_dir(tmp_path)
+
+    r = runner.invoke(app, ["docker", "upgrade", str(vps_dir), "-c", "traefik", "--dry-run"])
+    assert r.exit_code == 0
+    assert "Dry-run mode" in r.output
+    assert "traefik" in r.output.lower()
+
+
+def test_docker_upgrade_cli_yes(tmp_path, monkeypatch):
+    vps_dir = _setup_vps_dir(tmp_path)
+    recorded_commands: list[str] = []
+
+    class MockResult:
+        def __init__(self, stdout="", exited=0):
+            self.stdout = stdout
+            self.stderr = ""
+            self.exited = exited
+
+    def mock_run(self, command, hide=True, sudo=False):
+        recorded_commands.append(command)
+        for cmd_pattern, response in MOCK_DOCKER_RESPONSES.items():
+            if cmd_pattern in command:
+                return MockResult(stdout=response)
+        return MockResult(stdout="")
+
+    monkeypatch.setattr("cstation.commands.docker.main.SSHManager.run", mock_run)
+    monkeypatch.setattr("cstation.commands.vps.main.SSHManager.run", mock_run)
+
+    r = runner.invoke(app, ["docker", "upgrade", str(vps_dir), "-c", "traefik", "--yes"])
+    assert r.exit_code == 0
+    assert any("docker compose -f /var/lib/traefik/docker-compose.yml pull" in c for c in recorded_commands)
+    assert any("docker compose -f /var/lib/traefik/docker-compose.yml up -d" in c for c in recorded_commands)
+
+
+def test_docker_upgrade_cli_missing_container(tmp_path):
+    vps_dir = _setup_vps_dir(tmp_path)
+
+    r = runner.invoke(app, ["docker", "upgrade", str(vps_dir), "-c", "nonexistent", "--yes"])
+    assert r.exit_code == 1
+    assert "not found" in r.output.lower()
+
+
+def test_docker_upgrade_cli_failure_exits_nonzero(tmp_path, monkeypatch):
+    vps_dir = _setup_vps_dir(tmp_path)
+
+    class MockResult:
+        def __init__(self, stdout="", stderr="", exited=0):
+            self.stdout = stdout
+            self.stderr = stderr
+            self.exited = exited
+
+    def mock_run(self, command, hide=True, sudo=False):
+        for cmd_pattern, response in MOCK_DOCKER_RESPONSES.items():
+            if cmd_pattern in command:
+                return MockResult(stdout=response)
+        if "docker compose" in command and "pull" in command:
+            return MockResult(stderr="pull error", exited=1)
+        return MockResult(stdout="")
+
+    monkeypatch.setattr("cstation.commands.docker.main.SSHManager.run", mock_run)
+    monkeypatch.setattr("cstation.commands.vps.main.SSHManager.run", mock_run)
+
+    r = runner.invoke(app, ["docker", "upgrade", str(vps_dir), "-c", "traefik", "--yes"])
+    assert r.exit_code == 1
+    assert "failed" in r.output.lower()
+
+

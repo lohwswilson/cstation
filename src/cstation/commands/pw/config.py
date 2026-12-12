@@ -39,6 +39,10 @@ class PWConfig(BaseModel):
     exclude_patterns: List[str] = Field(
         default=["__pycache__", "*.pyc", "*.pyo", ".git", ".svn"], description="Patterns to exclude during sync"
     )
+    default_exclude_folders: List[str] = Field(
+        default=["ansis"],
+        description="Top-level PW_ADDONS folders excluded by default during full sync",
+    )
 
     # Temporary directory settings
     temp_dir_prefix: str = Field(default="cstation_pw_sync", description="Prefix for temporary directories")
@@ -124,3 +128,8 @@ def get_rsync_command_base(port: int, dry_run: bool = False) -> List[str]:
         cmd.append("--dry-run")
 
     return cmd
+
+
+def get_default_exclude_folders() -> List[str]:
+    """Get PW_ADDONS folders excluded by default during full sync."""
+    return list(get_pw_config().default_exclude_folders)

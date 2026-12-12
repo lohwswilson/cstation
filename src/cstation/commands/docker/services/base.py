@@ -23,4 +23,24 @@ class ContainerService(Protocol):
 
     def remove(self, ssh: SSHManager, config: ContainerConfig, purge: bool = False) -> None: ...
 
-    def upgrade(self, ssh: SSHManager, config: ContainerConfig) -> None: ...
+    def upgrade(
+        self,
+        ssh: SSHManager,
+        config: ContainerConfig,
+        *,
+        dry_run: bool = False,
+        backup: bool = True,
+        max_backup_mb: int = 500,
+        keep_snapshots: int = 3,
+    ) -> bool: ...
+
+    def list_snapshots(self, ssh: SSHManager, config: ContainerConfig) -> list[dict]: ...
+
+    def rollback(
+        self,
+        ssh: SSHManager,
+        config: ContainerConfig,
+        *,
+        snapshot: str | None = None,
+        dry_run: bool = False,
+    ) -> bool: ...

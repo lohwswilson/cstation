@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import base64
 import json as jsonlib
+import re
+import shlex
+from datetime import datetime, timezone
 from typing import Any, Union
 
 import yaml
@@ -17,6 +20,10 @@ from ..compose.env_writer import render_env, render_secrets_env
 console = Console()
 
 _COMPOSE_BASE_DIR = "/var/lib"
+_BACKUP_BASE_DIR = "/var/backups/cstation"
+_DEFAULT_MAX_BACKUP_MB = 500
+_DEFAULT_KEEP_SNAPSHOTS = 3
+_SNAP_SEPARATOR = "==CS_SNAP_SEP=="
 
 
 def _ensure_config(config: Union[ContainerConfig, dict]) -> ContainerConfig:
@@ -211,10 +218,13 @@ class ImageService:
             return render_secrets_env(resolved)
         return render_secrets_env({k: "REPLACE_ME" for k in cfg.secrets})
 
-    def plan(self, ssh: SSHManager, config: Union[ContainerConfig, dict]) -> list[str]:
-        cfg = _ensure_config(config)
+    def _apply_compose_dir(self, cfg: ContainerConfig) -> None:
         if getattr(cfg, "compose_dir", None):
             self.compose_subdir = cfg.compose_dir
+
+    def plan(self, ssh: SSHManager, config: Union[ContainerConfig, dict]) -> list[str]:
+        cfg = _ensure_config(config)
+        self._apply_compose_dir(cfg)
         actions: list[str] = []
         dirs = self._create_dirs(ssh, cfg)
         for d in dirs:
@@ -226,7 +236,7 @@ class ImageService:
         desired_compose = self._render_compose(cfg)
         result = ssh.run(f"cat {self.compose_path} 2>/dev/null", hide=True, sudo=True)
         current_compose = getattr(result, "stdout", "").strip() if result else ""
-        if current_compose != desired_compose:
+        if current_compose != desired_compose.strip():
             actions.append(f"would write {self.compose_path}")
 
         desired_env = self._render_env(cfg)
@@ -235,7 +245,7 @@ class ImageService:
         if desired_env is not None:
             result = ssh.run(f"cat {self.env_path} 2>/dev/null", hide=True)
             current_env = getattr(result, "stdout", "").strip() if result else ""
-            if current_env != desired_env:
+            if current_env != desired_env.strip():
                 actions.append(f"would write {self.env_path}")
 
         resolved = getattr(cfg, "_resolved_secrets", {})
@@ -276,8 +286,7 @@ class ImageService:
 
     def apply(self, ssh: SSHManager, config: Union[ContainerConfig, dict]) -> None:
         cfg = _ensure_config(config)
-        if getattr(cfg, "compose_dir", None):
-            self.compose_subdir = cfg.compose_dir
+        self._apply_compose_dir(cfg)
         console.print(f"  [bold]Applying {self.name}[/bold] (kind: Container)")
 
         dirs = self._create_dirs(ssh, cfg)
@@ -323,8 +332,7 @@ class ImageService:
 
     def status(self, ssh: SSHManager, config: Union[ContainerConfig, dict]) -> dict:
         cfg = _ensure_config(config)
-        if getattr(cfg, "compose_dir", None):
-            self.compose_subdir = cfg.compose_dir
+        self._apply_compose_dir(cfg)
         # 1. Try docker compose first (managed state)
         result = ssh.run(f"docker compose -f {self.compose_path} ps --format json 2>/dev/null", hide=True, sudo=True)
         containers = []
@@ -376,14 +384,20 @@ class ImageService:
         }
 
     def stop(self, ssh: SSHManager, config: Union[ContainerConfig, dict]) -> None:
+        cfg = _ensure_config(config)
+        self._apply_compose_dir(cfg)
         ssh.run(f"docker compose -f {self.compose_path} stop", sudo=True)
         console.print(f"  [green]✓[/green] stopped {self.name}")
 
     def restart(self, ssh: SSHManager, config: Union[ContainerConfig, dict]) -> None:
+        cfg = _ensure_config(config)
+        self._apply_compose_dir(cfg)
         ssh.run(f"docker compose -f {self.compose_path} restart", sudo=True)
         console.print(f"  [green]✓[/green] restarted {self.name}")
 
     def remove(self, ssh: SSHManager, config: Union[ContainerConfig, dict], purge: bool = False) -> None:
+        cfg = _ensure_config(config)
+        self._apply_compose_dir(cfg)
         flag = "-v" if purge else ""
         ssh.run(f"docker compose -f {self.compose_path} down {flag}", sudo=True)
         if purge:
@@ -392,7 +406,340 @@ class ImageService:
         else:
             console.print(f"  [green]✓[/green] removed {self.name}")
 
-    def upgrade(self, ssh: SSHManager, config: Union[ContainerConfig, dict]) -> None:
-        ssh.run(f"docker compose -f {self.compose_path} pull", sudo=True)
-        ssh.run(f"docker compose -f {self.compose_path} up -d", sudo=True)
+    @staticmethod
+    def _rollback_repo(name: str) -> str:
+        return f"cstation-rollback/{re.sub(r'[^a-z0-9._-]', '-', name.lower())}"
+
+    def _backup_root(self) -> str:
+        return f"{_BACKUP_BASE_DIR}/{self.name}"
+
+    def _prune_snapshots(self, ssh: SSHManager, keep: int) -> None:
+        if keep <= 0:
+            return
+        q_root = shlex.quote(self._backup_root())
+        res = ssh.run(f"ls -1 {q_root} 2>/dev/null | sort", hide=True, sudo=True)
+        stdout = getattr(res, "stdout", "") if res else ""
+        dirs = [line.strip() for line in stdout.splitlines() if line.strip()]
+        if len(dirs) <= keep:
+            return
+        for old_ts in dirs[:-keep]:
+            old_dir = f"{self._backup_root()}/{old_ts}"
+            q_manifest = shlex.quote(f"{old_dir}/manifest.json")
+            m_res = ssh.run(f"cat {q_manifest} 2>/dev/null", hide=True, sudo=True)
+            m_out = getattr(m_res, "stdout", "").strip() if m_res else ""
+            if m_out:
+                try:
+                    manifest = jsonlib.loads(m_out)
+                    tag = manifest.get("rollback_image_tag", "")
+                    if tag:
+                        ssh.run(f"docker rmi {shlex.quote(tag)} >/dev/null 2>&1 || true", hide=True, sudo=True)
+                except (jsonlib.JSONDecodeError, TypeError, AttributeError):
+                    pass
+            ssh.run(f"rm -rf {shlex.quote(old_dir)}", hide=True, sudo=True)
+
+    def upgrade(
+        self,
+        ssh: SSHManager,
+        config: Union[ContainerConfig, dict],
+        *,
+        dry_run: bool = False,
+        backup: bool = True,
+        max_backup_mb: int = _DEFAULT_MAX_BACKUP_MB,
+        keep_snapshots: int = _DEFAULT_KEEP_SNAPSHOTS,
+    ) -> bool:
+        cfg = _ensure_config(config)
+        self._apply_compose_dir(cfg)
+        backup_paths = list(cfg.backup_paths) if backup else []
+
+        if dry_run:
+            console.print(f"  [yellow]⟳[/yellow] would pull {cfg.image or self.name} and recreate via {self.compose_path}")
+            if backup:
+                console.print(f"  [dim]• would tag current image as {self._rollback_repo(self.name)}:<timestamp>[/dim]")
+                if backup_paths:
+                    console.print(
+                        f"  [dim]• would cold-backup (cap {max_backup_mb} MB): {', '.join(backup_paths)}[/dim]"
+                    )
+            return True
+
+        console.print(f"  [bold]Upgrading {self.name}[/bold] ({cfg.image or 'unknown image'})")
+        c_name = cfg.container_name or self.name
+        prev_image_id = ""
+        if backup:
+            ins_res = ssh.run(
+                f"docker inspect --format '{{{{.Image}}}}' {shlex.quote(c_name)} 2>/dev/null",
+                hide=True,
+                sudo=True,
+            )
+            prev_image_id = getattr(ins_res, "stdout", "").strip() if ins_res else ""
+
+        existing_paths: list[tuple[str, int]] = []
+        total_mb = 0
+        if backup and backup_paths:
+            for host_path in backup_paths:
+                qp = shlex.quote(host_path)
+                sock_res = ssh.run(
+                    f"test -S {qp} && echo socket || (test -e {qp} && echo ok || echo missing)",
+                    hide=True,
+                    sudo=True,
+                )
+                p_state = getattr(sock_res, "stdout", "").strip() if sock_res else ""
+                if p_state == "socket":
+                    console.print(f"  [red]✗[/red] refusing to back up socket path: {host_path}")
+                    return False
+                if p_state == "missing":
+                    console.print(f"  [yellow]⚠[/yellow] backup path does not exist yet (skipping): {host_path}")
+                    continue
+                du_res = ssh.run(f"du -sm {qp} 2>/dev/null | awk '{{print $1}}'", hide=True, sudo=True)
+                size_str = getattr(du_res, "stdout", "").strip() if du_res else ""
+                size_mb = int(size_str) if size_str.isdigit() else 0
+                total_mb += size_mb
+                existing_paths.append((host_path, size_mb))
+
+            if total_mb > max_backup_mb:
+                console.print(
+                    f"  [red]✗[/red] backup paths total {total_mb} MB exceeds --max-backup-mb {max_backup_mb} "
+                    f"(use --max-backup-mb or --no-backup)"
+                )
+                return False
+
+            df_res = ssh.run("df -Pm /var/backups 2>/dev/null | awk 'NR==2 {print $4}'", hide=True, sudo=True)
+            free_str = getattr(df_res, "stdout", "").strip() if df_res else ""
+            if free_str.isdigit() and int(free_str) < total_mb + 100:
+                console.print(
+                    f"  [red]✗[/red] insufficient disk space on /var/backups "
+                    f"({free_str} MB free, need {total_mb + 100} MB)"
+                )
+                return False
+
+        ts = ""
+        rollback_tag = ""
+        if backup and prev_image_id:
+            ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+            rollback_tag = f"{self._rollback_repo(self.name)}:{ts}"
+            tag_res = ssh.run(f"docker tag {shlex.quote(prev_image_id)} {shlex.quote(rollback_tag)}", sudo=True)
+            if not tag_res or getattr(tag_res, "exited", 0) != 0:
+                console.print(f"  [red]✗[/red] failed to tag rollback image ({self.name})")
+                return False
+            console.print(f"  [green]✓[/green] tagged rollback image {rollback_tag}")
+
+        pull_res = ssh.run(f"docker compose -f {self.compose_path} pull", sudo=True)
+        if not pull_res or getattr(pull_res, "exited", 0) != 0:
+            stderr = (getattr(pull_res, "stderr", "") or getattr(pull_res, "stdout", "") or "") if pull_res else ""
+            console.print(
+                f"  [red]✗[/red] docker compose pull failed ({self.name}){': ' + stderr.strip() if stderr else ''}"
+            )
+            return False
+        console.print(f"  [green]✓[/green] pulled image ({self.name})")
+
+        snapshot_created = False
+        if backup and (prev_image_id or existing_paths):
+            if not ts:
+                ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+            snap_dir = f"{self._backup_root()}/{ts}"
+            backed_up: list[dict[str, Any]] = []
+            ssh.run(f"mkdir -p {shlex.quote(snap_dir)}", sudo=True)
+
+            if existing_paths:
+                stop_res = ssh.run(f"docker compose -f {self.compose_path} stop", sudo=True)
+                if not stop_res or getattr(stop_res, "exited", 0) != 0:
+                    console.print(f"  [red]✗[/red] failed to stop {self.name} for cold backup")
+                    return False
+                ssh.run(f"mkdir -p {shlex.quote(snap_dir + '/paths')}", sudo=True)
+                for idx, (host_path, size_mb) in enumerate(existing_paths):
+                    rel = f"paths/{idx}"
+                    cp_res = ssh.run(
+                        f"cp -a {shlex.quote(host_path)} {shlex.quote(f'{snap_dir}/{rel}')}",
+                        sudo=True,
+                    )
+                    if not cp_res or getattr(cp_res, "exited", 0) != 0:
+                        console.print(f"  [red]✗[/red] backup copy failed for {host_path}; restarting container")
+                        ssh.run(f"docker compose -f {self.compose_path} start", sudo=True)
+                        return False
+                    backed_up.append({"host_path": host_path, "backup_rel": rel, "size_mb": size_mb})
+                console.print(f"  [green]✓[/green] backed up {len(backed_up)} path(s) to {snap_dir}")
+
+            manifest = {
+                "timestamp": ts,
+                "service": self.name,
+                "container_name": c_name,
+                "compose_path": self.compose_path,
+                "image": cfg.image or "",
+                "previous_image_id": prev_image_id,
+                "rollback_image_tag": rollback_tag if prev_image_id else "",
+                "backed_up_paths": backed_up,
+            }
+            manifest_json = jsonlib.dumps(manifest, indent=2) + "\n"
+            encoded_manifest = base64.b64encode(manifest_json.encode()).decode()
+            sudo_prefix = "" if getattr(ssh, "host", "") in ("127.0.0.1", "localhost") else "sudo "
+            ssh.run(
+                f"echo {encoded_manifest} | base64 -d | {sudo_prefix}tee {shlex.quote(snap_dir + '/manifest.json')} > /dev/null",
+                sudo=True,
+            )
+            snapshot_created = True
+
+        up_res = ssh.run(f"docker compose -f {self.compose_path} up -d", sudo=True)
+        if not up_res or getattr(up_res, "exited", 0) != 0:
+            stderr = (getattr(up_res, "stderr", "") or getattr(up_res, "stdout", "") or "") if up_res else ""
+            console.print(
+                f"  [red]✗[/red] docker compose up -d failed ({self.name}){': ' + stderr.strip() if stderr else ''}"
+            )
+            if snapshot_created:
+                console.print(
+                    f"  [yellow]ℹ[/yellow] Rollback available: cstation docker rollback <vps> -c {self.name} --snapshot {ts}"
+                )
+            return False
+
+        st_res = ssh.run(
+            f"docker inspect --format '{{{{.State.Status}}}}' {shlex.quote(c_name)} 2>/dev/null",
+            hide=True,
+            sudo=True,
+        )
+        post_state = getattr(st_res, "stdout", "").strip() if st_res else ""
+        if post_state and post_state != "running":
+            console.print(f"  [red]✗[/red] container {c_name} state after upgrade is '{post_state}'")
+            if snapshot_created:
+                console.print(
+                    f"  [yellow]ℹ[/yellow] Rollback available: cstation docker rollback <vps> -c {self.name} --snapshot {ts}"
+                )
+            return False
+
+        if backup and keep_snapshots > 0 and snapshot_created:
+            self._prune_snapshots(ssh, keep=keep_snapshots)
+
         console.print(f"  [green]✓[/green] upgraded {self.name}")
+        return True
+
+    def list_snapshots(self, ssh: SSHManager, config: Union[ContainerConfig, dict]) -> list[dict[str, Any]]:
+        cfg = _ensure_config(config)
+        self._apply_compose_dir(cfg)
+        root = shlex.quote(self._backup_root())
+        res = ssh.run(
+            f'for f in {root}/*/manifest.json; do [ -f "$f" ] && cat "$f" && echo \'{_SNAP_SEPARATOR}\'; done',
+            hide=True,
+            sudo=True,
+        )
+        stdout = getattr(res, "stdout", "") if res else ""
+        if not stdout.strip():
+            return []
+        snapshots: list[dict[str, Any]] = []
+        for chunk in stdout.split(_SNAP_SEPARATOR):
+            text = chunk.strip()
+            if not text:
+                continue
+            try:
+                data = jsonlib.loads(text)
+                if isinstance(data, dict):
+                    snapshots.append(data)
+            except jsonlib.JSONDecodeError:
+                continue
+        snapshots.sort(key=lambda d: d.get("timestamp", ""), reverse=True)
+        return snapshots
+
+    def rollback(
+        self,
+        ssh: SSHManager,
+        config: Union[ContainerConfig, dict],
+        *,
+        snapshot: str | None = None,
+        dry_run: bool = False,
+    ) -> bool:
+        cfg = _ensure_config(config)
+        self._apply_compose_dir(cfg)
+        snapshots = self.list_snapshots(ssh, cfg)
+        if not snapshots:
+            console.print(f"  [red]✗[/red] No rollback snapshots found for {self.name}")
+            return False
+
+        target: dict[str, Any] | None = None
+        if snapshot:
+            for s in snapshots:
+                if s.get("timestamp") == snapshot:
+                    target = s
+                    break
+            if target is None:
+                avail = ", ".join(s.get("timestamp", "?") for s in snapshots)
+                console.print(f"  [red]✗[/red] Snapshot '{snapshot}' not found for {self.name} (available: {avail})")
+                return False
+        else:
+            target = snapshots[0]
+
+        ts = target["timestamp"]
+        snap_dir = f"{self._backup_root()}/{ts}"
+        rollback_ref = target.get("rollback_image_tag") or target.get("previous_image_id") or ""
+        target_image = cfg.image or target.get("image") or ""
+        backed_up_paths = target.get("backed_up_paths") or []
+
+        if dry_run:
+            console.print(f"  [yellow]⟳[/yellow] would roll back {self.name} to snapshot {ts}")
+            if rollback_ref and target_image:
+                console.print(f"  [dim]• would restore image {target_image} from {rollback_ref}[/dim]")
+            for entry in backed_up_paths:
+                console.print(
+                    f"  [dim]• would restore {entry['host_path']} from {snap_dir}/{entry['backup_rel']}[/dim]"
+                )
+            console.print(f"  [dim]• would run docker compose -f {self.compose_path} up -d[/dim]")
+            return True
+
+        if rollback_ref:
+            img_res = ssh.run(
+                f"docker image inspect {shlex.quote(rollback_ref)} >/dev/null 2>&1 && echo ok || echo missing",
+                hide=True,
+                sudo=True,
+            )
+            img_state = getattr(img_res, "stdout", "").strip() if img_res else "missing"
+            if img_state != "ok" and target.get("previous_image_id") and rollback_ref != target["previous_image_id"]:
+                alt_ref = target["previous_image_id"]
+                alt_res = ssh.run(
+                    f"docker image inspect {shlex.quote(alt_ref)} >/dev/null 2>&1 && echo ok || echo missing",
+                    hide=True,
+                    sudo=True,
+                )
+                if getattr(alt_res, "stdout", "").strip() == "ok":
+                    rollback_ref = alt_ref
+                    img_state = "ok"
+            if img_state != "ok":
+                console.print(f"  [red]✗[/red] rollback image '{rollback_ref}' not found locally on VPS")
+                return False
+
+        stop_res = ssh.run(f"docker compose -f {self.compose_path} stop", sudo=True)
+        if not stop_res or getattr(stop_res, "exited", 0) != 0:
+            console.print(f"  [red]✗[/red] failed to stop {self.name} for rollback")
+            return False
+
+        for entry in backed_up_paths:
+            src = f"{snap_dir}/{entry['backup_rel']}"
+            host_path = entry["host_path"]
+            tmp_path = f"{host_path}.pre-rollback-{ts}"
+            q_src = shlex.quote(src)
+            q_host = shlex.quote(host_path)
+            q_tmp = shlex.quote(tmp_path)
+            restore_cmd = (
+                f"test -e {q_src} && "
+                f"(if [ -e {q_host} ]; then mv {q_host} {q_tmp}; fi) && "
+                f"(cp -a {q_src} {q_host} && rm -rf {q_tmp} || "
+                f"(rm -rf {q_host}; if [ -e {q_tmp} ]; then mv {q_tmp} {q_host}; fi; exit 1))"
+            )
+            rest_res = ssh.run(restore_cmd, sudo=True)
+            if not rest_res or getattr(rest_res, "exited", 0) != 0:
+                console.print(f"  [red]✗[/red] failed to restore {host_path} from {src}")
+                return False
+            console.print(f"  [green]✓[/green] restored {host_path}")
+
+        if rollback_ref and target_image:
+            tag_res = ssh.run(f"docker tag {shlex.quote(rollback_ref)} {shlex.quote(target_image)}", sudo=True)
+            if not tag_res or getattr(tag_res, "exited", 0) != 0:
+                console.print(f"  [red]✗[/red] failed to restore image {target_image} from {rollback_ref}")
+                return False
+            console.print(f"  [green]✓[/green] restored image {target_image} from {rollback_ref}")
+
+        up_res = ssh.run(f"docker compose -f {self.compose_path} up -d", sudo=True)
+        if not up_res or getattr(up_res, "exited", 0) != 0:
+            stderr = (getattr(up_res, "stderr", "") or getattr(up_res, "stdout", "") or "") if up_res else ""
+            console.print(
+                f"  [red]✗[/red] docker compose up -d failed after rollback ({self.name})"
+                f"{': ' + stderr.strip() if stderr else ''}"
+            )
+            return False
+
+        console.print(f"  [green]✓[/green] rolled back {self.name} to snapshot {ts}")
+        return True

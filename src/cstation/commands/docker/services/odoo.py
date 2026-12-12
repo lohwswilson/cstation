@@ -197,7 +197,7 @@ class OdooService(ImageService):
         desired_compose = self._render_compose(cfg)
         result = ssh.run(f"cat {self.compose_path} 2>/dev/null", hide=True, sudo=True)
         current_compose = getattr(result, "stdout", "").strip() if result else ""
-        if current_compose != desired_compose:
+        if current_compose != desired_compose.strip():
             actions.append(f"would write {self.compose_path}")
 
         desired_env = self._render_env(cfg)
@@ -206,7 +206,7 @@ class OdooService(ImageService):
         if desired_env is not None:
             result = ssh.run(f"cat {self.env_path} 2>/dev/null", hide=True)
             current_env = getattr(result, "stdout", "").strip() if result else ""
-            if current_env != desired_env:
+            if current_env != desired_env.strip():
                 actions.append(f"would write {self.env_path}")
 
         resolved = getattr(cfg, "_resolved_secrets", {})

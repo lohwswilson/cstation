@@ -26,6 +26,7 @@ from .config import (
     get_remote_addons_path,
     get_remote_host,
     get_rsync_command_base,
+    get_default_exclude_folders,
 )
 
 
@@ -48,6 +49,34 @@ class PWSync:
         else:
             rprint(message)
 
+    def _normalize_folder(self, folder: str) -> Optional[str]:
+        """Normalize a relative PW_ADDONS folder path and reject invalid or escaping paths."""
+        cleaned = folder.strip().strip("/")
+        if not cleaned:
+            return None
+        p = Path(cleaned)
+        if p.is_absolute() or ".." in p.parts or not p.parts:
+            return None
+        return p.as_posix()
+
+    def _resolve_excludes(
+        self,
+        exclude: Optional[List[str]] = None,
+        no_default_excludes: bool = False,
+    ) -> List[str]:
+        """Resolve normalized, deduplicated folder exclusions preserving order."""
+        raw = [] if no_default_excludes else get_default_exclude_folders()
+        if exclude:
+            raw.extend(exclude)
+        resolved: List[str] = []
+        seen: set[str] = set()
+        for item in raw:
+            norm = self._normalize_folder(item)
+            if norm and norm not in seen:
+                seen.add(norm)
+                resolved.append(norm)
+        return resolved
+
     def _find_enclosing_git_repo(self, module_path: Path, addons_path: Path) -> Optional[Path]:
         """Walk upward from module_path up to addons_path to find the enclosing .git repo."""
         cur = module_path
@@ -59,10 +88,18 @@ class PWSync:
             cur = cur.parent
         return None
 
-    def _collect_git_repos(self, addons_path: Path, max_depth: int = 3) -> List[Path]:
+    def _collect_git_repos(
+        self,
+        addons_path: Path,
+        max_depth: int = 3,
+        exclude_folders: Optional[List[str]] = None,
+    ) -> List[Path]:
         """Collect git repositories under addons_path up to max_depth without descending into found repos."""
         found: List[Path] = []
         seen: set[Path] = set()
+        excluded_rel: set[str] = {
+            norm for item in (exclude_folders or []) if (norm := self._normalize_folder(item))
+        }
 
         def _walk(path: Path, depth: int) -> None:
             try:
@@ -88,6 +125,13 @@ class PWSync:
             for entry in entries:
                 if entry.name in self._IGNORE_WALK_DIRS or not entry.is_dir():
                     continue
+                if excluded_rel:
+                    try:
+                        rel = entry.relative_to(addons_path).as_posix()
+                    except ValueError:
+                        rel = ""
+                    if rel in excluded_rel:
+                        continue
                 _walk(entry, depth + 1)
 
         _walk(addons_path, 0)
@@ -182,7 +226,14 @@ class PWSync:
                             }
                         )
 
-    def check_pre_sync(self, version: str, module: Optional[str] = None) -> Dict[str, Any]:
+    def check_pre_sync(
+        self,
+        version: str,
+        module: Optional[str] = None,
+        folder: Optional[str] = None,
+        exclude: Optional[List[str]] = None,
+        no_default_excludes: bool = False,
+    ) -> Dict[str, Any]:
         """Run pre-sync safety checks on target PW/PW_ADDONS repositories and module Python syntax."""
         blocking: List[Dict[str, Any]] = []
         warnings: List[Dict[str, Any]] = []
@@ -206,9 +257,58 @@ class PWSync:
                 enclosing = self._find_enclosing_git_repo(source_module_path, addons_path)
                 if enclosing is not None:
                     repos.append(enclosing)
+        elif folder:
+            addons_path = get_addons_path(version)
+            norm_folder = self._normalize_folder(folder)
+            target_dir: Optional[Path] = None
+            if not norm_folder:
+                blocking.append(
+                    {
+                        "code": "invalid_folder",
+                        "folder": folder,
+                        "detail": f"Invalid folder path '{folder}'",
+                    }
+                )
+            else:
+                candidate = addons_path / norm_folder
+                try:
+                    candidate.resolve().relative_to(addons_path.resolve())
+                    target_dir = candidate
+                except (OSError, ValueError):
+                    blocking.append(
+                        {
+                            "code": "invalid_folder",
+                            "folder": folder,
+                            "detail": f"Invalid folder path '{folder}'",
+                        }
+                    )
+
+            if target_dir is not None:
+                if not target_dir.exists() or not target_dir.is_dir():
+                    blocking.append(
+                        {
+                            "code": "folder_not_found",
+                            "folder": norm_folder,
+                            "path": str(addons_path),
+                            "detail": f"Folder '{norm_folder}' not found in PW_ADDONS.{version} ({addons_path})",
+                        }
+                    )
+                else:
+                    enclosing = self._find_enclosing_git_repo(target_dir, addons_path)
+                    if enclosing is not None:
+                        repos.append(enclosing)
+                    else:
+                        user_excludes = self._resolve_excludes(exclude, no_default_excludes=True)
+                        seen_repos: set[Path] = set()
+                        for repo in self._collect_git_repos(target_dir, max_depth=3, exclude_folders=user_excludes):
+                            resolved = repo.resolve()
+                            if resolved not in seen_repos:
+                                seen_repos.add(resolved)
+                                repos.append(repo)
         else:
             source_path = get_source_path(version)
             addons_path = get_addons_path(version)
+            effective_excludes = self._resolve_excludes(exclude, no_default_excludes=no_default_excludes)
             if not source_path.exists():
                 blocking.append(
                     {
@@ -231,7 +331,7 @@ class PWSync:
                 repos.append(source_path)
                 seen_repos.add(source_path.resolve())
             if addons_path.exists():
-                for repo in self._collect_git_repos(addons_path, max_depth=3):
+                for repo in self._collect_git_repos(addons_path, max_depth=3, exclude_folders=effective_excludes):
                     resolved = repo.resolve()
                     if resolved not in seen_repos:
                         seen_repos.add(resolved)
@@ -275,7 +375,7 @@ class PWSync:
                 )
             elif code == "syntax_error":
                 self._emit(f"[red]✗[/red] Python syntax error in {err['file']}: {err['detail'].strip()}")
-            elif code in ("module_not_found", "missing_path"):
+            elif code in ("module_not_found", "folder_not_found", "invalid_folder", "missing_path"):
                 self._emit(f"[red]✗[/red] {err['detail']}")
             else:
                 self._emit(f"[red]✗[/red] {err}")
@@ -286,6 +386,9 @@ class PWSync:
         version: str,
         port: int = 22,
         module: Optional[str] = None,
+        folder: Optional[str] = None,
+        exclude: Optional[List[str]] = None,
+        no_default_excludes: bool = False,
         dry_run: bool = False,
         verbose: bool = False,
         exclude_cache: bool = True,
@@ -300,6 +403,9 @@ class PWSync:
             version: PW version (e.g., "3.0")
             port: SSH port
             module: Specific module name to sync (auto-discovers location)
+            folder: Specific folder inside PW_ADDONS to sync (e.g., "OCA")
+            exclude: PW_ADDONS folder(s) to exclude from sync
+            no_default_excludes: Include default-excluded folders (e.g., "ansis") during full sync
             dry_run: If True, show what would be done without executing
             verbose: Enable verbose output
             exclude_cache: Exclude __pycache__ directories
@@ -310,7 +416,17 @@ class PWSync:
             bool: True if successful, False otherwise
         """
         try:
-            gate = self.check_pre_sync(version, module)
+            if module and folder:
+                self._emit("[red]✗[/red] Cannot specify both --module and --folder.")
+                return False
+
+            gate = self.check_pre_sync(
+                version,
+                module=module,
+                folder=folder,
+                exclude=exclude,
+                no_default_excludes=no_default_excludes,
+            )
             self._print_pre_sync_report(gate)
 
             if gate["blocking"]:
@@ -320,6 +436,22 @@ class PWSync:
                     )
                     return False
                 self._emit("[yellow]⚠[/yellow] Bypassing pre-sync blocking issues (--force enabled); continuing sync.")
+
+            # Targeted folder sync inside PW_ADDONS
+            if folder:
+                user_excludes = self._resolve_excludes(exclude, no_default_excludes=True)
+                if verbose and user_excludes:
+                    self._emit(f"[dim]Excluding folder(s): {', '.join(user_excludes)}[/dim]")
+                return self._sync_folder_to_server(
+                    host,
+                    version,
+                    folder,
+                    port,
+                    dry_run,
+                    verbose,
+                    exclude_cache=exclude_cache,
+                    exclude_folders=user_excludes,
+                )
 
             # Targeted single-module sync
             if module:
@@ -336,6 +468,10 @@ class PWSync:
 
                 return self._sync_single_module_to_server(host, version, rel_path, port, dry_run, verbose)
 
+            effective_excludes = self._resolve_excludes(exclude, no_default_excludes=no_default_excludes)
+            if verbose and effective_excludes:
+                self._emit(f"[dim]Excluding PW_ADDONS folder(s): {', '.join(effective_excludes)}[/dim]")
+
             if progress:
                 task2 = progress.add_task("Syncing PW files to server...", total=None)
 
@@ -351,7 +487,15 @@ class PWSync:
                 task3 = progress.add_task("Syncing PW_ADDONS to server...", total=None)
 
             # Step 2: Sync PW_ADDONS
-            success = self._sync_addons_to_server(host, version, port, dry_run, verbose, exclude_cache)
+            success = self._sync_addons_to_server(
+                host,
+                version,
+                port,
+                dry_run,
+                verbose,
+                exclude_cache,
+                exclude_folders=effective_excludes,
+            )
 
             if progress:
                 progress.update(task3, description="✓ PW_ADDONS synced")
@@ -439,11 +583,24 @@ class PWSync:
             if verbose:
                 rprint("[dim]✓ Reorganized addon directory structure[/dim]")
 
-    def _clean_pycache(self, path: Path, verbose: bool):
-        """Remove __pycache__ directories recursively."""
+    def _clean_pycache(
+        self,
+        path: Path,
+        verbose: bool,
+        exclude_folders: Optional[List[str]] = None,
+    ) -> None:
+        """Remove __pycache__ directories recursively, skipping excluded subtrees."""
+        excluded_prefixes = [norm for item in (exclude_folders or []) if (norm := self._normalize_folder(item))]
         pycache_dirs = list(path.rglob("__pycache__"))
 
         for pycache_dir in pycache_dirs:
+            if excluded_prefixes:
+                try:
+                    rel = pycache_dir.relative_to(path).as_posix()
+                except ValueError:
+                    rel = ""
+                if any(rel == ex or rel.startswith(f"{ex}/") for ex in excluded_prefixes):
+                    continue
             shutil.rmtree(pycache_dir)
             if verbose:
                 rprint(f"[dim]✓ Removed {pycache_dir}[/dim]")
@@ -487,32 +644,41 @@ class PWSync:
             rprint(f"[red]Error during PW sync:[/red] {str(e)}")
             return False
 
-    def _sync_addons_to_server(
-        self, host: str, version: str, port: int, dry_run: bool, verbose: bool, exclude_cache: bool
+    def _run_addons_rsync(
+        self,
+        source_dir: Path,
+        remote_host: str,
+        remote_dir: str,
+        port: int,
+        dry_run: bool,
+        verbose: bool,
+        exclude_cache: bool,
+        exclude_folders: Optional[List[str]] = None,
+        extra_excludes: Optional[List[str]] = None,
+        trailing_slash: bool = True,
+        label: str = "PW_ADDONS",
     ) -> bool:
-        """Sync PW_ADDONS to remote server."""
-        source_path = get_addons_path(version)
-        remote_host = get_remote_host(host)
-        remote_dir = get_remote_addons_path(version)
-        remote_path = f"root@{remote_host}:{remote_dir}"
+        """Run rsync for a PW_ADDONS root or subfolder with consistent excludes."""
+        if exclude_cache and not dry_run:
+            self._clean_pycache(source_dir, verbose, exclude_folders=exclude_folders)
 
-        if not source_path.exists():
-            rprint(f"[red]Error:[/red] PW_ADDONS source path {source_path} does not exist")
-            return False
-
-        # Clean __pycache__ in source if needed
-        if exclude_cache:
-            self._clean_pycache(source_path, verbose)
-
-        # Ensure remote directory exists before rsync
         if not self._ensure_remote_dir(remote_host, remote_dir, port, dry_run, verbose):
             return False
 
-        # Build rsync command using common base options
         rsync_cmd = get_rsync_command_base(port, dry_run)
         # Keep --copy-links for addons sync to ensure symlinks are copied as files
         rsync_cmd.insert(1, "--copy-links")
-        rsync_cmd.extend([f"{source_path}/", remote_path])
+        for pat in extra_excludes or []:
+            rsync_cmd.extend(["--exclude", pat])
+        if exclude_cache:
+            rsync_cmd.extend(["--exclude", "__pycache__"])
+        for ex in exclude_folders or []:
+            rsync_cmd.extend(["--exclude", f"/{ex}"])
+
+        remote_target = f"root@{remote_host}:{remote_dir}"
+        if trailing_slash and not remote_target.endswith("/"):
+            remote_target += "/"
+        rsync_cmd.extend([f"{source_dir}/", remote_target])
 
         if verbose or dry_run:
             rprint(f"[dim]Running: {' '.join(rsync_cmd)}[/dim]")
@@ -525,14 +691,83 @@ class PWSync:
                     rprint(f"[dim]{result.stdout}[/dim]")
 
             if result.returncode != 0:
-                rprint(f"[red]Error syncing PW_ADDONS:[/red] {result.stderr}")
+                rprint(f"[red]Error syncing {label}:[/red] {result.stderr}")
                 return False
 
             return True
 
         except Exception as e:
-            rprint(f"[red]Error during PW_ADDONS sync:[/red] {str(e)}")
+            rprint(f"[red]Error during {label} sync:[/red] {str(e)}")
             return False
+
+    def _sync_addons_to_server(
+        self,
+        host: str,
+        version: str,
+        port: int,
+        dry_run: bool,
+        verbose: bool,
+        exclude_cache: bool,
+        exclude_folders: Optional[List[str]] = None,
+    ) -> bool:
+        """Sync PW_ADDONS to remote server."""
+        source_path = get_addons_path(version)
+        if not source_path.exists():
+            rprint(f"[red]Error:[/red] PW_ADDONS source path {source_path} does not exist")
+            return False
+
+        return self._run_addons_rsync(
+            source_dir=source_path,
+            remote_host=get_remote_host(host),
+            remote_dir=get_remote_addons_path(version),
+            port=port,
+            dry_run=dry_run,
+            verbose=verbose,
+            exclude_cache=exclude_cache,
+            exclude_folders=exclude_folders,
+            trailing_slash=False,
+            label="PW_ADDONS",
+        )
+
+    def _sync_folder_to_server(
+        self,
+        host: str,
+        version: str,
+        folder: str,
+        port: int,
+        dry_run: bool,
+        verbose: bool,
+        exclude_cache: bool = True,
+        exclude_folders: Optional[List[str]] = None,
+    ) -> bool:
+        """Sync a specific folder inside PW_ADDONS to remote server."""
+        norm_folder = self._normalize_folder(folder)
+        if not norm_folder:
+            rprint(f"[red]Error:[/red] Invalid folder path '{folder}'")
+            return False
+
+        source_addons_path = get_addons_path(version)
+        source_folder_path = source_addons_path / norm_folder
+        if not source_folder_path.is_dir():
+            rprint(f"[red]Error:[/red] Folder '{norm_folder}' not found in PW_ADDONS.{version} ({source_addons_path})")
+            return False
+
+        remote_addons_dir = get_remote_addons_path(version)
+        remote_folder_dir = f"{remote_addons_dir}/{norm_folder}"
+
+        return self._run_addons_rsync(
+            source_dir=source_folder_path,
+            remote_host=get_remote_host(host),
+            remote_dir=remote_folder_dir,
+            port=port,
+            dry_run=dry_run,
+            verbose=verbose,
+            exclude_cache=exclude_cache,
+            exclude_folders=exclude_folders,
+            extra_excludes=[".git"],
+            trailing_slash=True,
+            label=f"folder {norm_folder}",
+        )
 
     def _find_module_path(self, addons_path: Path, module_name: str) -> Optional[Path]:
         """Locate an Odoo module directory inside PW_ADDONS.

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import zipfile
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 import typer
 import yaml
@@ -521,6 +521,20 @@ def odoo_sync(
     module: Optional[str] = typer.Option(
         None, "--module", "-m", help="Specific module to sync (auto-discovers location across PW_ADDONS)"
     ),
+    folder: Optional[str] = typer.Option(
+        None, "--folder", "-F", help="Specific folder inside PW_ADDONS to sync (e.g. 'OCA', 'customers')"
+    ),
+    exclude: Optional[List[str]] = typer.Option(
+        None,
+        "--exclude",
+        "-x",
+        help="Exclude PW_ADDONS folder(s) from sync (repeatable; 'ansis' is excluded by default on full sync)",
+    ),
+    no_default_excludes: bool = typer.Option(
+        False,
+        "--no-default-excludes",
+        help="Include default-excluded folders (e.g. 'ansis') during full sync",
+    ),
     port: int = typer.Option(22, "--port", "-p", help="SSH port"),
     dry_run: bool = typer.Option(False, "--dry-run", "-n", help="Show what would be synced without executing"),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Enable verbose output"),
@@ -529,6 +543,10 @@ def odoo_sync(
     ),
 ) -> None:
     """Sync Odoo PW source code and addons to a VPS for Docker container access."""
+    if module and folder:
+        console.print("[red]✗[/red] Cannot specify both --module and --folder.")
+        raise typer.Exit(1)
+
     config = get_config()
     pw_sync = PWSync(config, console)
 
@@ -538,6 +556,9 @@ def odoo_sync(
             version=version,
             port=port,
             module=module,
+            folder=folder,
+            exclude=exclude,
+            no_default_excludes=no_default_excludes,
             dry_run=dry_run,
             verbose=verbose,
             exclude_cache=True,
@@ -547,11 +568,15 @@ def odoo_sync(
         if success:
             if module:
                 console.print(f"[green]✓[/green] Synced module [bold]{module}[/bold] in PW_ADDONS.{version} to {host}")
+            elif folder:
+                console.print(f"[green]✓[/green] Synced folder [bold]{folder}[/bold] in PW_ADDONS.{version} to {host}")
             else:
                 console.print(f"[green]✓[/green] Synced PW.{version} and PW_ADDONS.{version} to {host}")
         else:
             console.print(f"[red]✗[/red] Sync failed for {host}")
             raise typer.Exit(1)
+    except typer.Exit:
+        raise
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")
         raise typer.Exit(1)

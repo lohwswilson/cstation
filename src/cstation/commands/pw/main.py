@@ -99,6 +99,8 @@ def sync_pw_files(
     except KeyboardInterrupt:
         rprint("\n[yellow]Operation cancelled by user.[/yellow]")
         raise typer.Exit(1)
+    except typer.Exit:
+        raise
     except Exception as e:
         rprint(f"[red]Error:[/red] {str(e)}")
         raise typer.Exit(1)
