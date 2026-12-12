@@ -3,7 +3,7 @@
 Guidance for AI coding agents (Claude Code, Hermes, Aider, …) working in this repo. This is the single source of project conventions — do not also maintain `CLAUDE.md` or similar variants.
 
 ## Environment
-- Python **3.13** (pinned via `.python-version`)
+- Python **3.15** (pinned via `.python-version`)
 - Package manager: `uv`
 - Build backend: `hatchling`
 - Entry point: `cstation = "cstation.main:main"` (declared in `pyproject.toml`)

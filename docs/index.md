@@ -1,6 +1,6 @@
 # CStation — Local-First DevOps CLI & IaC Orchestrator
 
-**CStation** is a local-first DevOps CLI and Infrastructure-as-Code (IaC) orchestrator built with **Python 3.13**, **Typer**, **Pydantic V2**, **Fabric/Paramiko**, and **Textual**. It manages VPS lifecycles, declarative Docker container stacks, multi-architecture image builds, Cloudflare DNS zones, Hindsight AI memory backups, and end-to-end Odoo deployments.
+**CStation** is a local-first DevOps CLI and Infrastructure-as-Code (IaC) orchestrator built with **Python 3.15**, **Typer**, **Pydantic V2**, **Fabric/Paramiko**, and **Textual**. It manages VPS lifecycles, declarative Docker container stacks, multi-architecture image builds, Cloudflare DNS zones, Hindsight AI memory backups, and end-to-end Odoo deployments.
 
 ---
 
@@ -28,7 +28,7 @@
 | `config` | Configuration portability | Resolve active paths (`path`) and export/import config bundles (`export`, `import`) with dry-run & `--force` support |
 | `state` | SQLite runtime state & audit | Query operational audit logs (`audit`) and time-series resource telemetry (`history`) from `~/.config/cstation/state.db` |
 | `lint` / `check` | Pre-flight schema validator | Offline configuration validation and diagnostics before applying infrastructure changes |
-| `doctor` | Local environment diagnostics | Verify Python 3.13+, `ssh`/`rsync`/`git`/`docker` binaries, secret file permissions, SSH keys, and `state.db` integrity (`--output json`, `--strict`) |
+| `doctor` | Local environment diagnostics | Verify Python 3.15+, `ssh`/`rsync`/`git`/`docker` binaries, secret file permissions, SSH keys, and `state.db` integrity (`--output json`, `--strict`) |
 | `module` | Modular plugin manager | List, inspect, enable, disable (with dependency guard), and scaffold CStation modules (`list`, `info`, `enable`, `disable`, `scaffold`) |
 | `migrate` | SQLite store migration | Non-destructively import legacy `~/.config/cstation/` YAML, secrets, and `state.db` history into SQLite WAL (`--dry-run`, `--output json`) |
 | `completion` | Shell auto-completion | Install or display shell completion scripts (`install`, `show`) for `zsh`, `bash`, and `fish` |

@@ -1,6 +1,6 @@
 # CStation 🚀
 
-[![Python Version](https://img.shields.io/badge/python-3.13-blue.svg)](https://www.python.org/downloads/)
+[![Python Version](https://img.shields.io/badge/python-3.15-blue.svg)](https://www.python.org/downloads/)
 [![Package Manager](https://img.shields.io/badge/uv-fast-green.svg)](https://docs.astral.sh/uv/)
 [![Build Backend](https://img.shields.io/badge/build-hatchling-orange.svg)](https://hatch.pypa.io/)
 [![Test Suite](https://img.shields.io/badge/tests-250%20passed-success.svg)](https://pytest.org/)
@@ -72,7 +72,7 @@ graph TD
 ## 📦 Installation & Setup
 
 ### Prerequisites
-- **Python 3.13+** (pinned via `.python-version`)
+- **Python 3.15+** (pinned via `.python-version`)
 - [**`uv`**](https://docs.astral.sh/uv/) (recommended high-performance package manager)
 
 ### Installation

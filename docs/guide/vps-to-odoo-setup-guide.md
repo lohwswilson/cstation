@@ -19,7 +19,7 @@ VPS Provisioned → vps init → customize vps.yaml → vps apply (OS + Docker)
 ## 1. Prerequisites
 
 ### On your local machine
-- **Python 3.13+** and **[uv](https://docs.astral.sh/uv/)** package manager
+- **Python 3.15+** and **[uv](https://docs.astral.sh/uv/)** package manager
 - **Git** to clone the repository
 - **SSH key pair** for VPS access (`~/.ssh/id_rsa` or similar)
 

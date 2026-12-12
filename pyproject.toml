@@ -3,7 +3,7 @@ name = "cstation"
 version = "1.0.0"
 description = "Local-first Infrastructure-as-Code & DevOps CLI for managing VPS fleets, declarative Docker stacks, DNS, and Odoo deployments"
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.15"
 authors = [
     {name = "WS Loh", email = "wsloh@perfectwork.com"}
 ]
@@ -16,7 +16,7 @@ classifiers = [
     "Topic :: Software Development :: Build Tools",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.15",
 ]
 dependencies = [
     "typer>=0.16.0",
@@ -59,7 +59,6 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 120
-target-version = "py313"
 exclude = [
     ".venv",
     "docs",

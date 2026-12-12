@@ -97,6 +97,7 @@ class ModuleContext:
     vault: Optional[SecretsVault]
     workspace_id: str
     extensions: ExtensionRegistry
+    jobs: Optional[Any] = None
 
 
 class CStationModule(Protocol):

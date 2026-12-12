@@ -37,7 +37,7 @@ CStation is built around four fundamental principles:
 ## 2. Installation & Setup
 
 ### Prerequisites
-* **Python 3.13+** (managed via `.python-version`)
+* **Python 3.15+** (managed via `.python-version`)
 * [**uv**](https://docs.astral.sh/uv/) (high-performance Python package installer)
 
 ### Quick Install (Editable Global Tool)

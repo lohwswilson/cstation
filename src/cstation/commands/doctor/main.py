@@ -64,11 +64,11 @@ def run_doctor_checks() -> list[dict[str, Any]]:
 
     # 1. Python version
     py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
-    if sys.version_info >= (3, 13):
+    if sys.version_info >= (3, 15):
         checks.append(_check_item("python", "ok", f"Python {py_ver}"))
     else:
         checks.append(
-            _check_item("python", "fail", f"Python {py_ver} (< 3.13)", "Install Python 3.13+")
+            _check_item("python", "fail", f"Python {py_ver} (< 3.15)", "Install Python 3.15+")
         )
 
     # 2. Installed package version
