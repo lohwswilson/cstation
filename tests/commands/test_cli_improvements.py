@@ -51,9 +51,11 @@ def test_help_panels_and_typo_suggestion():
     assert "cloudflare" not in res.output
     assert "self-update" not in res.output
 
-    typo = runner.invoke(app, ["vpz"])
+    typo = runner.invoke(app, ["servr"])
     assert typo.exit_code != 0
-    assert "vps" in typo.output
+    assert "server" in typo.output
+    assert runner.invoke(app, ["server", "--help"]).exit_code == 0
+    assert runner.invoke(app, ["vps", "--help"]).exit_code == 0
 
 
 def test_print_error_writes_stderr(capsys):

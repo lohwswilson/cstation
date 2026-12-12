@@ -19,13 +19,13 @@ def test_discover_official_manifests_and_topological_order(tmp_path):
     reg = ModuleRegistry(db=db, external_dir=tmp_path / "ext", include_entry_points=False)
 
     manifests = reg.discover()
-    assert {"vps", "docker", "odoo", "hindsight", "dns", "image", "github"}.issubset(
+    assert {"server", "docker", "odoo", "hindsight", "dns", "image", "github"}.issubset(
         set(manifests.keys())
     )
     assert "ansible" not in manifests
 
     order = reg.resolve_load_order(["odoo"])
-    assert order.index("vps") < order.index("docker") < order.index("odoo")
+    assert order.index("server") < order.index("docker") < order.index("odoo")
 
 
 def test_enable_auto_deps_and_disable_reverse_guard(tmp_path):
@@ -76,7 +76,7 @@ def test_scaffold_external_module_and_run_migration(tmp_path):
     ext_dir = tmp_path / "ext_modules"
     reg = ModuleRegistry(db=db, external_dir=ext_dir, include_entry_points=False)
 
-    created = reg.scaffold_module(ext_dir, "tailscale", name="Tailscale Mesh", depends=["vps"])
+    created = reg.scaffold_module(ext_dir, "tailscale", name="Tailscale Mesh", depends=["server"])
     assert (created / "manifest.json").is_file()
     assert (created / "migrations" / "001_init.sql").is_file()
     assert (created / "module.py").is_file()

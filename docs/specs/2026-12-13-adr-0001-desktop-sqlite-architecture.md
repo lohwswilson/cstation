@@ -108,7 +108,7 @@ Core initializes `cstation.db` with `PRAGMA journal_mode = WAL`, `PRAGMA foreign
 ## Implementation Phases
 
 1. **Phase 1 — Core Kernel & Module Registry (`src/cstation/core/`)**: SQLite WAL store, AES-256-GCM vault, `ModuleRegistry`, `cstation module`, and non-destructive `cstation migrate`.
-2. **Phase 2 — Extract Official Modules (`src/cstation/modules/`)**: Migrate `vps`, `docker`, `odoo`, `hindsight`, `dns`, `image`, and `github` into self-contained modules with `commands/` re-export shims.
+2. **Phase 2 — Extract Official Modules (`src/cstation/modules/`)**: Migrate `server` (alias `vps`), `docker`, `odoo`, `hindsight`, `dns`, `image`, and `github` into self-contained modules with `commands/` re-export shims.
 3. **Phase 3 — Loopback Engine & Local MCP**: `cstation serve` (FastAPI + WebSockets) and `cstation mcp` (local stdio MCP).
 4. **Phase 4 — Desktop M1 Core (`desktop/`)**: Tauri v2 + React 19 shell, `xterm.js` SSH terminal, Fleet/VPS/Docker/Secrets/Doctor/Audit UIs.
 5. **Phase 5 — Desktop M2 & M3**: Odoo/DNS/Hindsight UIs, Image/GitHub/Watchdog UIs, external plugin SDK example, and macOS `.app` packaging.

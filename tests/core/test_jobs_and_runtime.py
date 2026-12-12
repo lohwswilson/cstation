@@ -77,7 +77,7 @@ def test_core_runtime_loads_external_module_and_extensions(tmp_path, monkeypatch
     ext_dir = tmp_path / "ext_mods"
     reg = ModuleRegistry(db=db, external_dir=ext_dir, include_entry_points=False)
 
-    mod_dir = reg.scaffold_module(ext_dir, "demo_ext", name="Demo Ext", depends=["vps"])
+    mod_dir = reg.scaffold_module(ext_dir, "demo_ext", name="Demo Ext", depends=["server"])
     # Enhance scaffolded module.py to register a doctor extension hook
     (mod_dir / "module.py").write_text(
         "from __future__ import annotations\n"
@@ -97,7 +97,7 @@ def test_core_runtime_loads_external_module_and_extensions(tmp_path, monkeypatch
 
     rt = CoreRuntime(db=db, vault=vault, registry=reg)
     activated = rt.activate_workspace_modules(["demo_ext"])
-    assert activated == ["vps", "demo_ext"]
+    assert activated == ["server", "demo_ext"]
     assert "demo_ext_ping" in rt.extensions.get("doctor_checks")
 
     ctx = rt.module_context()

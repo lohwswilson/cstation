@@ -3,7 +3,7 @@
   "name": "Hindsight Memory Service",
   "version": "1.0.0",
   "description": "Health inspection and PostgreSQL backup orchestration for self-hosted Hindsight memory nodes.",
-  "depends": ["vps", "docker"],
+  "depends": ["server", "docker"],
   "default_enabled": true,
   "entry": "cstation.modules.hindsight.module:HindsightModule",
   "cli": {

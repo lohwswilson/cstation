@@ -3,7 +3,7 @@
   "name": "Declarative Docker Container Stacks",
   "version": "1.0.0",
   "description": "Declarative container fragments, Compose & Traefik orchestration, live logs, upgrade snapshots, and rollback.",
-  "depends": ["vps"],
+  "depends": ["server"],
   "default_enabled": true,
   "entry": "cstation.modules.docker.module:DockerModule",
   "cli": {

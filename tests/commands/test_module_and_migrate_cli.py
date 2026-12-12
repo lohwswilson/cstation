@@ -28,12 +28,12 @@ def test_module_cli_list_info_enable_disable_scaffold(tmp_path, monkeypatch):
     assert r_list.exit_code == 0
     items = json.loads(r_list.output)
     by_id = {m["id"]: m for m in items}
-    assert "vps" in by_id and "docker" in by_id and "odoo" in by_id
+    assert "server" in by_id and "docker" in by_id and "odoo" in by_id
     assert "ansible" not in by_id
 
     r_info = runner.invoke(app, ["module", "info", "odoo", "--output", "json"])
     assert r_info.exit_code == 0
-    assert json.loads(r_info.output)["depends"] == ["vps", "docker"]
+    assert json.loads(r_info.output)["depends"] == ["server", "docker"]
 
     # Reverse-dependency guard blocks disabling docker while odoo/hindsight are enabled
     r_bad = runner.invoke(app, ["module", "disable", "docker", "--output", "json"])
@@ -128,6 +128,14 @@ def test_migrate_cli_dry_run_and_idempotent_import(tmp_path, monkeypatch):
     assert vault.get_secret("default", "provider", "cloudflare", "api_token") == "cf-tok-123"
     assert vault.get_secret("default", "container", "sg01/SG01_DB", "POSTGRES_PASSWORD") == "pw1"
     assert vault.get_secret("default", "global", "dotenv", "HETZNER_TOKEN") == "htz-999"
+
+    # Verify normalized mod_server_nodes row was written
+    from cstation.modules.server.repository import ServerRepository
+
+    node = ServerRepository(db).get_node("default", "sg01")
+    assert node is not None
+    assert node["host"] == "1.2.3.4"
+    assert node["facts"] == {"load_avg": "0.1"}
 
     # 3. Second run must not duplicate audit_log / vps_metrics rows
     r_rerun = runner.invoke(app, ["migrate", "--source", str(legacy), "--output", "json"])

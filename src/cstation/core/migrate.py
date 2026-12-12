@@ -142,32 +142,21 @@ def migrate_from_legacy_dir(
         except Exception as e:
             warnings.append(f"Failed to read {netcup_oauth}: {e}")
 
-    # 4. VPS nodes, container fragments, and .facts.json
+    # 4. Server/VPS nodes, container fragments, and .facts.json
     vps_root = source / "vps"
     if vps_root.is_dir():
+        from cstation.modules.server.service import ServerService
+
+        srv_report = ServerService(db, workspace_id=ws_id, vault=vault).migrate_from_legacy_vps_dir(
+            vps_root, dry_run=dry_run
+        )
+        counts["vps_nodes"] += srv_report["servers"]
+        counts["facts_snapshots"] += srv_report["facts"]
+        warnings.extend(srv_report["warnings"])
+
         for node_dir in sorted(vps_root.iterdir(), key=lambda p: p.name):
             if not node_dir.is_dir() or node_dir.name.startswith("."):
                 continue
-            vps_yaml = node_dir / "vps.yaml"
-            if vps_yaml.is_file():
-                try:
-                    data = yaml.safe_load(vps_yaml.read_text(encoding="utf-8")) or {}
-                    counts["vps_nodes"] += 1
-                    if not dry_run:
-                        db.kv_set(ws_id, "vps", f"node:{node_dir.name}", data)
-                except Exception as e:
-                    warnings.append(f"Failed to parse {vps_yaml}: {e}")
-
-            facts_file = node_dir / ".facts.json"
-            if facts_file.is_file():
-                try:
-                    facts_data = json.loads(facts_file.read_text(encoding="utf-8"))
-                    counts["facts_snapshots"] += 1
-                    if not dry_run:
-                        db.kv_set(ws_id, "vps", f"facts:{node_dir.name}", facts_data)
-                except Exception as e:
-                    warnings.append(f"Failed to parse {facts_file}: {e}")
-
             for entry in sorted(node_dir.iterdir(), key=lambda p: p.name):
                 if (
                     not entry.is_file()

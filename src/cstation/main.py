@@ -33,11 +33,11 @@ class LazyCommandSpec:
 
 LAZY_COMMANDS: dict[str, LazyCommandSpec] = {
     # Infrastructure
-    "vps": LazyCommandSpec(
-        "cstation.commands.vps.main",
-        "vps_app",
+    "server": LazyCommandSpec(
+        "cstation.modules.server.cli",
+        "server_app",
         "group",
-        "VPS lifecycle management",
+        "Server & VPS lifecycle management (alias: vps)",
         "Infrastructure",
     ),
     "docker": LazyCommandSpec(
@@ -170,6 +170,13 @@ LAZY_COMMANDS: dict[str, LazyCommandSpec] = {
         "CLI Utilities",
     ),
     # Hidden aliases
+    "vps": LazyCommandSpec(
+        "cstation.commands.vps.main",
+        "vps_app",
+        "group",
+        "Server & VPS lifecycle management (alias for server)",
+        hidden=True,
+    ),
     "cloudflare": LazyCommandSpec(
         "cstation.commands.cloudflare.main",
         "cloudflare_app",

@@ -64,9 +64,19 @@ def export_workspace_yaml(
     )
     counts["modules"] = len(mods)
 
-    # 3. VPS nodes
+    # 3. Server/VPS nodes (normalized mod_server_nodes + any fallback module_kv)
+    from cstation.modules.server.repository import ServerRepository
+
+    server_repo = ServerRepository(db)
+    exported_servers: set[str] = set()
+    for node in server_repo.list_nodes(ws_id):
+        _dump_yaml(out / "vps" / node["name"] / "vps.yaml", node["spec"])
+        exported_servers.add(node["name"])
+        counts["vps_nodes"] += 1
     for key, data in sorted(db.kv_list(ws_id, "vps", prefix="node:").items()):
         vps_name = key.split(":", 1)[1]
+        if vps_name in exported_servers:
+            continue
         _dump_yaml(out / "vps" / vps_name / "vps.yaml", data)
         counts["vps_nodes"] += 1
 
@@ -172,15 +182,25 @@ def import_workspace_yaml(
 
     vps_dir = src / "vps"
     if vps_dir.is_dir():
+        from cstation.modules.server.repository import ServerRepository
+
+        server_repo = None if dry_run else ServerRepository(db)
         for node_dir in sorted(vps_dir.iterdir(), key=lambda p: p.name):
             if not node_dir.is_dir() or node_dir.name.startswith("."):
                 continue
             vps_yaml = node_dir / "vps.yaml"
             if vps_yaml.is_file():
                 counts["vps_nodes"] += 1
-                if not dry_run:
+                if not dry_run and server_repo is not None:
                     data = yaml.safe_load(vps_yaml.read_text(encoding="utf-8")) or {}
-                    db.kv_set(ws_id, "vps", f"node:{node_dir.name}", data)
+                    try:
+                        if isinstance(data, dict):
+                            data.setdefault("identity", {})
+                            if isinstance(data["identity"], dict):
+                                data["identity"].setdefault("name", node_dir.name)
+                        server_repo.upsert_node(ws_id, data, actor="yaml_import")
+                    except Exception:
+                        db.kv_set(ws_id, "vps", f"node:{node_dir.name}", data)
             for frag in sorted(node_dir.iterdir(), key=lambda p: p.name):
                 if (
                     frag.is_file()

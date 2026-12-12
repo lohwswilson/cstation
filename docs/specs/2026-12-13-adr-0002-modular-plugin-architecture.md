@@ -7,7 +7,7 @@
 
 ## Context
 
-CStation spans multiple infrastructure domains (`vps`, `docker`, `odoo`, `hindsight`, `dns`, `image`, `github`). To scale cleanly as both a CLI and a Desktop control plane — and allow adding new capabilities (such as `proxmox`, `tailscale`, `k3s`, `postgres`, or custom internal tools) without bloating core code — CStation needs an explicit **Core Kernel + Official Modules + External Plugin SDK** boundary.
+CStation spans multiple infrastructure domains (`server`/`vps`, `docker`, `odoo`, `hindsight`, `dns`, `image`, `github`). To scale cleanly as both a CLI and a Desktop control plane — and allow adding new capabilities (such as `proxmox`, `tailscale`, `k3s`, `postgres`, or custom internal tools) without bloating core code — CStation needs an explicit **Core Kernel + Official Modules + External Plugin SDK** boundary.
 
 ## Decisions
 
@@ -24,7 +24,7 @@ CStation spans multiple infrastructure domains (`vps`, `docker`, `odoo`, `hindsi
 ```mermaid
 flowchart BT
     core["cstation.core (Sealed Kernel): SQLite WAL, Vault, SSH, Jobs, ModuleRegistry"]
-    vps["module: vps (mod_vps_*)"]
+    server["module: server (mod_server_*, alias: vps)"]
     dns["module: dns (mod_dns_*)"]
     image["module: image (mod_image_*)"]
     github["module: github (mod_github_*)"]
@@ -33,15 +33,15 @@ flowchart BT
     hindsight["module: hindsight (mod_hindsight_*)"]
     ext["External Modules (entry_points / data_dir/modules)"]
 
-    vps --> core
+    server --> core
     dns --> core
     image --> core
     github --> core
-    docker --> vps
+    docker --> server
     odoo --> docker
-    odoo --> vps
+    odoo --> server
     hindsight --> docker
-    hindsight --> vps
+    hindsight --> server
     ext -.->|"CStationModule API"| core
 ```
 
@@ -70,7 +70,7 @@ src/cstation/modules/<id>/
   "name": "Odoo Enterprise Operations",
   "version": "1.0.0",
   "description": "Odoo container adapter, delta code sync, module upgrades, and backup/restore",
-  "depends": ["vps", "docker"],
+  "depends": ["server", "docker"],
   "default_enabled": true,
   "entry": "cstation.modules.odoo.module:OdooModule",
   "cli": {
