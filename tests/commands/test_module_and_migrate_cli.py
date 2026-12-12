@@ -29,7 +29,7 @@ def test_module_cli_list_info_enable_disable_scaffold(tmp_path, monkeypatch):
     items = json.loads(r_list.output)
     by_id = {m["id"]: m for m in items}
     assert "vps" in by_id and "docker" in by_id and "odoo" in by_id
-    assert by_id["ansible"]["enabled"] is False
+    assert "ansible" not in by_id
 
     r_info = runner.invoke(app, ["module", "info", "odoo", "--output", "json"])
     assert r_info.exit_code == 0
@@ -39,10 +39,14 @@ def test_module_cli_list_info_enable_disable_scaffold(tmp_path, monkeypatch):
     r_bad = runner.invoke(app, ["module", "disable", "docker", "--output", "json"])
     assert r_bad.exit_code == 1
 
-    # Enable ansible
-    r_en = runner.invoke(app, ["module", "enable", "ansible", "--output", "json"])
+    # Disable & re-enable an independent module (github)
+    r_dis = runner.invoke(app, ["module", "disable", "github", "--output", "json"])
+    assert r_dis.exit_code == 0
+    assert json.loads(r_dis.output)["enabled"] is False
+
+    r_en = runner.invoke(app, ["module", "enable", "github", "--output", "json"])
     assert r_en.exit_code == 0
-    assert "ansible" in json.loads(r_en.output)["newly_enabled"]
+    assert "github" in json.loads(r_en.output)["newly_enabled"]
 
     # Scaffold custom module
     r_scaf = runner.invoke(

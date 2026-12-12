@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 CStation - Infrastructure Management CLI
-A DevOps CLI tool for managing infrastructure using Ansible
+Local-first DevOps CLI and Infrastructure-as-Code orchestrator
 """
 
 from __future__ import annotations
@@ -59,13 +59,6 @@ LAZY_COMMANDS: dict[str, LazyCommandSpec] = {
         "image_app",
         "group",
         "Docker image build management",
-        "Infrastructure",
-    ),
-    "server": LazyCommandSpec(
-        "cstation.commands.server.main",
-        "server_app",
-        "group",
-        "Remote server management",
         "Infrastructure",
     ),
     # Applications & Services

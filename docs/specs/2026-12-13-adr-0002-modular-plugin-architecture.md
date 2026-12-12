@@ -7,7 +7,7 @@
 
 ## Context
 
-CStation spans multiple infrastructure domains (`vps`, `docker`, `odoo`, `hindsight`, `dns`, `image`, `github`, `server`). To scale cleanly as both a CLI and a Desktop control plane — and allow adding new capabilities (such as `proxmox`, `tailscale`, `k3s`, `postgres`, or custom internal tools) without bloating core code — CStation needs an explicit **Core Kernel + Official Modules + External Plugin SDK** boundary.
+CStation spans multiple infrastructure domains (`vps`, `docker`, `odoo`, `hindsight`, `dns`, `image`, `github`). To scale cleanly as both a CLI and a Desktop control plane — and allow adding new capabilities (such as `proxmox`, `tailscale`, `k3s`, `postgres`, or custom internal tools) without bloating core code — CStation needs an explicit **Core Kernel + Official Modules + External Plugin SDK** boundary.
 
 ## Decisions
 
@@ -29,7 +29,6 @@ flowchart BT
     image["module: image (mod_image_*)"]
     github["module: github (mod_github_*)"]
     docker["module: docker (mod_docker_*)"]
-    ansible["module: ansible (server)"]
     odoo["module: odoo (mod_odoo_*)"]
     hindsight["module: hindsight (mod_hindsight_*)"]
     ext["External Modules (entry_points / data_dir/modules)"]
@@ -39,7 +38,6 @@ flowchart BT
     image --> core
     github --> core
     docker --> vps
-    ansible --> vps
     odoo --> docker
     odoo --> vps
     hindsight --> docker

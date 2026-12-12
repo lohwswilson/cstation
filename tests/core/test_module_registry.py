@@ -19,9 +19,10 @@ def test_discover_official_manifests_and_topological_order(tmp_path):
     reg = ModuleRegistry(db=db, external_dir=tmp_path / "ext", include_entry_points=False)
 
     manifests = reg.discover()
-    assert {"vps", "docker", "odoo", "hindsight", "dns", "image", "github", "ansible"}.issubset(
+    assert {"vps", "docker", "odoo", "hindsight", "dns", "image", "github"}.issubset(
         set(manifests.keys())
     )
+    assert "ansible" not in manifests
 
     order = reg.resolve_load_order(["odoo"])
     assert order.index("vps") < order.index("docker") < order.index("odoo")

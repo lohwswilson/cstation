@@ -30,7 +30,6 @@ Current groups (registered in `main.py`):
 | `cloudflare` | `commands/cloudflare/main.py` | Cloudflare DNS adapter (legacy alias for `dns`) |
 | `odoo` | `commands/odoo/main.py` | Odoo workflows (backup / restore / update / sync) |
 | `hindsight` | `commands/hindsight/main.py` | Hindsight memory service (backup / status) |
-| `server` | `commands/server/main.py` | Server subcommands (`ssh-setup`, `status`, `ls`, `rm`, `playbook`, `pw`) |
 | `tui` | `commands/tui/main.py` | Interactive TUI dashboard & command palette (aliases: `dashboard`, `ui`) |
 | `config` | `commands/config/main.py` | Configuration portability (export / import / path) |
 | `state` | `commands/state/main.py` | SQLite runtime state, operational audit log & resource metrics history |

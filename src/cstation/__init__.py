@@ -2,7 +2,7 @@
 """
 CStation - Infrastructure Management CLI Package
 
-A DevOps CLI tool for managing infrastructure using Ansible.
+Local-first DevOps CLI and Infrastructure-as-Code orchestrator.
 """
 
 from __future__ import annotations

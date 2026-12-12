@@ -106,8 +106,7 @@ cstation
 ├── dns          # DNS zone & record management (zones, plan, apply)
 ├── github       # GitHub repo & SSH management (repo list, sync, clone, ssh)
 ├── check        # Offline pre-flight linter & schema validator (alias: lint)
-├── completion   # Shell auto-completion helpers (install, show)
-└── server       # Server playbooks & Ansible subcommands
+└── completion   # Shell auto-completion helpers (install, show)
 ```
 
 ---

@@ -15,7 +15,6 @@
 7. [`cstation github` - GitHub Repositories & SSH Keys](#6-cstation-github)
 8. [`cstation check` / `cstation lint` - Pre-Flight Schema Validator](#7-cstation-check-cstation-lint)
 9. [`cstation completion` - Shell Auto-Completion](#9-cstation-completion)
-10. [`cstation server` - Ansible & Server Playbooks](#10-cstation-server)
 11. [`cstation tui` / `dashboard` - Interactive TUI & Command Palette](#11-cstation-tui-dashboard)
 12. [`cstation config` - Configuration Portability & Migration](#12-cstation-config)
 13. [`cstation state` - SQLite Runtime State, Audit & Metrics](#13-cstation-state)
@@ -368,29 +367,6 @@ Print raw completion script for shell evaluation.
 
 ```bash
 cstation completion show zsh
-```
-
----
-
-## 10. `cstation server`
-
-Ansible playbook execution and server inventory management.
-
-```bash
-# Add a server to Ansible inventory
-cstation server add prod-db --host 10.0.0.5 --group databases
-
-# Remove a server from Ansible inventory
-cstation server remove prod-db --force
-
-# SSH key authentication setup
-cstation server ssh-setup <host>
-
-# Check server status via Ansible
-cstation server status <host>
-
-# Run Ansible playbooks
-cstation server playbook <playbook.yml> <host>
 ```
 
 ---

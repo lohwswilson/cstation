@@ -104,12 +104,11 @@ Core initializes `cstation.db` with `PRAGMA journal_mode = WAL`, `PRAGMA foreign
 | **Multi-Arch Image Builder** | `image list/build` | Recipe Inspector, Platform/Tag Picker, Live Build/Push Stream | **M3** | Confirm before `--push` |
 | **GitHub & OCA Repo Sync** | `github repo list/clone/sync`, `github ssh` | Repo Roster, Selective Blobless Clone, Fork Sync | **M3** | Standard confirm |
 | **Health Watchdog & Alerts** | Roadmap Phase 10 | Background Probe Scheduler + Telegram/Webhook Alerts | **M3** | Configurable thresholds |
-| **Legacy Ansible Runner** | `server status/ls/playbook` | Command Palette / Utility Drawer runner | **M3** | `--check` default |
 
 ## Implementation Phases
 
 1. **Phase 1 — Core Kernel & Module Registry (`src/cstation/core/`)**: SQLite WAL store, AES-256-GCM vault, `ModuleRegistry`, `cstation module`, and non-destructive `cstation migrate`.
-2. **Phase 2 — Extract Official Modules (`src/cstation/modules/`)**: Migrate `vps`, `docker`, `odoo`, `hindsight`, `dns`, `image`, `github`, and `ansible` into self-contained modules with `commands/` re-export shims.
+2. **Phase 2 — Extract Official Modules (`src/cstation/modules/`)**: Migrate `vps`, `docker`, `odoo`, `hindsight`, `dns`, `image`, and `github` into self-contained modules with `commands/` re-export shims.
 3. **Phase 3 — Loopback Engine & Local MCP**: `cstation serve` (FastAPI + WebSockets) and `cstation mcp` (local stdio MCP).
 4. **Phase 4 — Desktop M1 Core (`desktop/`)**: Tauri v2 + React 19 shell, `xterm.js` SSH terminal, Fleet/VPS/Docker/Secrets/Doctor/Audit UIs.
 5. **Phase 5 — Desktop M2 & M3**: Odoo/DNS/Hindsight UIs, Image/GitHub/Watchdog UIs, external plugin SDK example, and macOS `.app` packaging.

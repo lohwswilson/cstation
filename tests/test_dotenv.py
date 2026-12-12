@@ -62,10 +62,3 @@ def test_dotenv_parses_quoted_values(monkeypatch, tmp_path: Path):
     config.load_dotenv()
 
     assert config.os.getenv("SOME_VALUE") == "hello world"
-
-
-def test_ansible_setup_is_skipped_when_no_ansible_cfg(monkeypatch, tmp_path: Path):
-    monkeypatch.delenv("ANSIBLE_CONFIG", raising=False)
-    monkeypatch.chdir(tmp_path)
-    config.get_config().setup_ansible_environment()
-    assert config.os.getenv("ANSIBLE_CONFIG") is None

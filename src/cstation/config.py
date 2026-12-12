@@ -211,23 +211,6 @@ class ConfigManager:
 
         return paths
 
-    def find_ansible_config(self) -> Optional[Path]:
-        """
-        Find the Ansible configuration file in the search paths.
-        Returns the first valid ansible.cfg found.
-        """
-        # Prioritize system-wide ansible configuration first
-        system_ansible_cfg = Path("/etc/cstation/ansible/ansible.cfg")
-        if system_ansible_cfg.exists() and system_ansible_cfg.is_file():
-            return system_ansible_cfg
-
-        # Then check other search paths
-        for base_path in self.get_config_search_paths():
-            ansible_cfg = base_path / "ansible" / "ansible.cfg"
-            if ansible_cfg.exists() and ansible_cfg.is_file():
-                return ansible_cfg
-        return None
-
     def find_app_config(self) -> Optional[Path]:
         """
         Find the application configuration file in the search paths.
@@ -330,34 +313,6 @@ class ConfigManager:
         self.config_data = merged_config
         return merged_config
 
-    def get_ansible_config_path(self) -> str:
-        """
-        Get the path to the Ansible configuration file.
-
-        Returns:
-            Path to ansible.cfg as string
-
-        Raises:
-            ConfigurationError: If no ansible.cfg is found
-        """
-        ansible_cfg = self.find_ansible_config()
-        if ansible_cfg:
-            return str(ansible_cfg)
-
-        raise ConfigurationError("No ansible.cfg found")
-
-    def setup_ansible_environment(self) -> None:
-        """
-        Set up the ANSIBLE_CONFIG environment variable.
-        """
-        ansible_cfg = self.find_ansible_config()
-        if not ansible_cfg:
-            return
-
-        os.environ["ANSIBLE_CONFIG"] = str(ansible_cfg)
-        if self.verbose:
-            console.print(f"[green]✓[/green] Set ANSIBLE_CONFIG to: {ansible_cfg}")
-
     def get_config_value(self, key: str, default: Any = None) -> Any:
         """
         Get a configuration value by key with dot notation support.
@@ -445,7 +400,6 @@ def initialize_configuration(verbose: bool = False) -> ConfigManager:
     try:
         load_dotenv()
         config_manager.load_configuration()
-        config_manager.setup_ansible_environment()
         return config_manager
     except Exception as e:
         console.print(f"[red]✗[/red] Configuration initialization failed: {e}")
