@@ -1,0 +1,21 @@
+{
+  "id": "image",
+  "name": "Multi-Arch Docker Image Builder",
+  "version": "1.0.0",
+  "description": "Build and push multi-architecture Docker/Podman images from declarative image.yaml recipes.",
+  "depends": [],
+  "default_enabled": true,
+  "entry": "cstation.modules.image.module:ImageModule",
+  "cli": {
+    "command": "image",
+    "aliases": [],
+    "panel": "Infrastructure",
+    "help": "Docker image build management"
+  },
+  "ui": {
+    "sidebar": { "section": "Build & Automation", "label": "Images", "icon": "layers" },
+    "slots": ["command_palette"]
+  },
+  "tables_prefix": "mod_image_",
+  "permissions": ["container_runtime", "secrets:provider", "jobs"]
+}

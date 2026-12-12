@@ -1,0 +1,21 @@
+{
+  "id": "github",
+  "name": "GitHub & OCA Repository Manager",
+  "version": "1.0.0",
+  "description": "Selective blobless clones, fork syncing, OCA lockfile management, and GitHub SSH key setup.",
+  "depends": [],
+  "default_enabled": true,
+  "entry": "cstation.modules.github.module:GitHubModule",
+  "cli": {
+    "command": "github",
+    "aliases": [],
+    "panel": "Applications & Services",
+    "help": "GitHub integration & OCA/Odoo module repository management"
+  },
+  "ui": {
+    "sidebar": { "section": "Build & Automation", "label": "GitHub Repos", "icon": "git-branch" },
+    "slots": ["command_palette"]
+  },
+  "tables_prefix": "mod_github_",
+  "permissions": ["network", "git", "secrets:provider", "jobs"]
+}

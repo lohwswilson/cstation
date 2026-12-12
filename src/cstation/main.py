@@ -126,6 +126,20 @@ LAZY_COMMANDS: dict[str, LazyCommandSpec] = {
         "Diagnose local CLI environment, dependencies, and config health",
         "Operations & State",
     ),
+    "module": LazyCommandSpec(
+        "cstation.commands.module.main",
+        "module_app",
+        "group",
+        "Manage modular capabilities (list, enable, disable, scaffold)",
+        "Operations & State",
+    ),
+    "migrate": LazyCommandSpec(
+        "cstation.commands.migrate.main",
+        "migrate_app",
+        "group",
+        "Migrate legacy ~/.config/cstation/ YAML and state.db into SQLite",
+        "Operations & State",
+    ),
     # CLI Utilities
     "version": LazyCommandSpec(
         "cstation.commands.version.main",

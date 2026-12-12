@@ -1,0 +1,21 @@
+{
+  "id": "dns",
+  "name": "Cloudflare DNS Management",
+  "version": "1.0.0",
+  "description": "Declarative DNS zone and record drift detection and reconciliation via Cloudflare API.",
+  "depends": [],
+  "default_enabled": true,
+  "entry": "cstation.modules.dns.module:DNSModule",
+  "cli": {
+    "command": "dns",
+    "aliases": ["cloudflare"],
+    "panel": "Infrastructure",
+    "help": "DNS zone and record management (Cloudflare)"
+  },
+  "ui": {
+    "sidebar": { "section": "Infrastructure", "label": "DNS Zones", "icon": "globe" },
+    "slots": ["command_palette"]
+  },
+  "tables_prefix": "mod_dns_",
+  "permissions": ["network", "secrets:provider"]
+}

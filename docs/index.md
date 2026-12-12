@@ -29,6 +29,8 @@
 | `state` | SQLite runtime state & audit | Query operational audit logs (`audit`) and time-series resource telemetry (`history`) from `~/.config/cstation/state.db` |
 | `lint` / `check` | Pre-flight schema validator | Offline configuration validation and diagnostics before applying infrastructure changes |
 | `doctor` | Local environment diagnostics | Verify Python 3.13+, `ssh`/`rsync`/`git`/`docker` binaries, secret file permissions, SSH keys, and `state.db` integrity (`--output json`, `--strict`) |
+| `module` | Modular plugin manager | List, inspect, enable, disable (with dependency guard), and scaffold CStation modules (`list`, `info`, `enable`, `disable`, `scaffold`) |
+| `migrate` | SQLite store migration | Non-destructively import legacy `~/.config/cstation/` YAML, secrets, and `state.db` history into SQLite WAL (`--dry-run`, `--output json`) |
 | `server` | Server & Ansible subcommands | Inventory management, SSH key setup, server status checks, and playbook execution |
 | `completion` | Shell auto-completion | Install or display shell completion scripts (`install`, `show`) for `zsh`, `bash`, and `fish` |
 
@@ -63,6 +65,8 @@ cstation tui
 - **CLI Reference**
   - [CLI Command Reference Manual](cli-reference.md) — Flags, subcommands, and examples across all command groups.
 - **Design Specs**
+  - [ADR-0001: Desktop App & SQLite Architecture](specs/2026-12-13-adr-0001-desktop-sqlite-architecture.md)
+  - [ADR-0002: Modular Kernel & Plugin Architecture](specs/2026-12-13-adr-0002-modular-plugin-architecture.md)
   - [VPS Declarative Management](specs/2026-04-28-vps-declarative-management-design.md)
   - [Odoo Container Service](specs/2026-05-03-odoo-container-service-design.md)
   - [Odoo 13 Docker Image](specs/2026-05-03-odoo-13-docker-image.md)

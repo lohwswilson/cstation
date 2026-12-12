@@ -1,0 +1,21 @@
+{
+  "id": "odoo",
+  "name": "Odoo Enterprise Operations",
+  "version": "1.0.0",
+  "description": "Odoo container adapter, delta code sync, module upgrades, and database backup/restore.",
+  "depends": ["vps", "docker"],
+  "default_enabled": true,
+  "entry": "cstation.modules.odoo.module:OdooModule",
+  "cli": {
+    "command": "odoo",
+    "aliases": [],
+    "panel": "Applications & Services",
+    "help": "Odoo database backup, restore, and source code sync"
+  },
+  "ui": {
+    "sidebar": { "section": "Applications", "label": "Odoo", "icon": "database" },
+    "slots": ["container_actions", "command_palette"]
+  },
+  "tables_prefix": "mod_odoo_",
+  "permissions": ["ssh", "secrets:container", "jobs"]
+}
