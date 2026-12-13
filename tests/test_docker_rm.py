@@ -47,7 +47,7 @@ def test_docker_rm_dry_run():
 
     result = runner.invoke(app, ["docker", "rm", "test-vps", "test_container", "--dry-run"])
     assert result.exit_code == 0
-    assert "Docker Remove: test_container on test-vps" in result.output
+    assert "Container Remove: test_container on test-vps" in result.output
     assert "Dry-run mode" in result.output
     assert (vps_dir / "test_container.yaml").exists()
 

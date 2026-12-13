@@ -107,3 +107,5 @@ def test_doctor_reports_core_db_vault_key_and_modules(tmp_path, monkeypatch):
     assert checks["vault_key"]["status"] == "ok"
     assert checks["modules"]["status"] == "ok"
     assert "7 module(s)" in checks["modules"]["detail"]
+    assert checks["server_nodes"]["status"] == "info"
+    assert checks["container_units"]["status"] == "info"

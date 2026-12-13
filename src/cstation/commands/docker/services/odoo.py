@@ -140,6 +140,7 @@ class OdooService(ImageService):
 
     def _create_db_user(self, ssh: SSHManager, config: Union[ContainerConfig, dict]) -> None:
         cfg = _ensure_config(config)
+        rt = self._runtime(cfg)
         db_container = self._db_container(cfg)
         db_user = self._db_user(cfg)
         db_password = self._db_password(cfg)
@@ -155,7 +156,7 @@ class OdooService(ImageService):
         )
         escaped_sql = sql.replace("$$", "\\$\\$")
         ssh.run(
-            f'docker exec {db_container} psql -U postgres -c "{escaped_sql}"',
+            rt.exec_cmd(db_container, f'psql -U postgres -c "{escaped_sql}"'),
             sudo=True,
         )
         console.print(f"  [green]✓[/green] created DB user {db_user}")
@@ -164,6 +165,7 @@ class OdooService(ImageService):
         cfg = _ensure_config(config)
         if not cfg.odoo_db:
             return
+        rt = self._runtime(cfg)
         db_container = self._db_container(cfg)
         dbname = cfg.odoo_db.get("name") if isinstance(cfg.odoo_db, dict) else cfg.odoo_db
         owner = cfg.odoo_db.get("owner", self._db_user(cfg)) if isinstance(cfg.odoo_db, dict) else self._db_user(cfg)
@@ -171,12 +173,18 @@ class OdooService(ImageService):
             return
         # Auto-refresh template1 collation to avoid version mismatch errors on PG15+
         ssh.run(
-            f'docker exec {db_container} psql -U postgres -d template1 -c "ALTER DATABASE template1 REFRESH COLLATION VERSION;" 2>/dev/null || true',
+            rt.exec_cmd(
+                db_container,
+                'psql -U postgres -d template1 -c "ALTER DATABASE template1 REFRESH COLLATION VERSION;" 2>/dev/null || true',
+            ),
             sudo=True,
             hide=True,
         )
         ssh.run(
-            f'docker exec {db_container} psql -U postgres -c "SELECT \'CREATE DATABASE \\"{dbname}\\" OWNER \\"{owner}\\"\' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname=\'{dbname}\')\\gexec"',
+            rt.exec_cmd(
+                db_container,
+                f'psql -U postgres -c "SELECT \'CREATE DATABASE \\"{dbname}\\" OWNER \\"{owner}\\"\' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname=\'{dbname}\')\\gexec"',
+            ),
             sudo=True,
         )
         console.print(f"  [green]✓[/green] created DB {dbname} owned by {owner}")
@@ -209,13 +217,14 @@ class OdooService(ImageService):
             if current_env != desired_env.strip():
                 actions.append(f"would write {self.env_path}")
 
+        rt = self._runtime(cfg)
         resolved = getattr(cfg, "_resolved_secrets", {})
         if cfg.secrets and not resolved:
             result = ssh.run(f"cat {self.env_path} 2>/dev/null", hide=True)
             env_content = getattr(result, "stdout", "") if result else ""
             missing = [k for k in cfg.secrets if f"{k}=REPLACE_ME" in env_content or k not in env_content]
             if missing:
-                actions.append(f"[yellow]⚠[/yellow] secrets not configured in config.yaml: {', '.join(missing)}")
+                actions.append(f"[yellow]⚠[/yellow] secrets not configured in vault or config.yaml: {', '.join(missing)}")
 
         static_actions = self._plan_static_configs(ssh, cfg)
         actions.extend(static_actions)
@@ -233,7 +242,10 @@ class OdooService(ImageService):
             db_container = self._db_container(cfg)
             if db_container and db_user:
                 result = ssh.run(
-                    f"docker exec {db_container} psql -U postgres -c \"SELECT 1 FROM pg_roles WHERE rolname='{db_user}'\" -t 2>/dev/null",
+                    rt.exec_cmd(
+                        db_container,
+                        f"psql -U postgres -c \"SELECT 1 FROM pg_roles WHERE rolname='{db_user}'\" -t 2>/dev/null",
+                    ),
                     hide=True,
                     sudo=True,
                 )
@@ -246,7 +258,10 @@ class OdooService(ImageService):
                 db_container = self._db_container(cfg)
                 if db_container and dbname:
                     result = ssh.run(
-                        f"docker exec {db_container} psql -U postgres -c \"SELECT 1 FROM pg_database WHERE datname='{dbname}'\" -t 2>/dev/null",
+                        rt.exec_cmd(
+                            db_container,
+                            f"psql -U postgres -c \"SELECT 1 FROM pg_database WHERE datname='{dbname}'\" -t 2>/dev/null",
+                        ),
                         hide=True,
                         sudo=True,
                     )
@@ -265,10 +280,10 @@ class OdooService(ImageService):
             if data_path:
                 actions.append(f"would chmod -R {cfg.chmod} {data_path}")
 
-        result = ssh.run(f"docker compose -f {self.compose_path} ps -q 2>/dev/null", hide=True, sudo=True)
+        result = ssh.run(rt.compose_cmd(self.compose_path, "ps -q 2>/dev/null"), hide=True, sudo=True)
         running = getattr(result, "stdout", "").strip() if result else ""
         if not running:
-            actions.append(f"would run: docker compose up -d ({self.name})")
+            actions.append(f"would run: {self._compose_prefix_str(rt)} up -d ({self.name})")
 
         return actions
 
@@ -293,11 +308,13 @@ class OdooService(ImageService):
         if desired_env is not None:
             ssh.run(f"bash -c 'cat > {self.env_path} << \"CSENV\"\n{desired_env}\nCSENV'", sudo=True)
             resolved = getattr(cfg, "_resolved_secrets", {})
+            secrets_source = getattr(cfg, "_secrets_source", "config")
             if resolved:
-                console.print(f"  [green]✓[/green] wrote {self.env_path} (secrets from config)")
+                src_label = "vault" if secrets_source == "vault" else "config"
+                console.print(f"  [green]✓[/green] wrote {self.env_path} (secrets from {src_label})")
             elif cfg.secrets:
                 console.print(
-                    f"  [green]✓[/green] wrote {self.env_path} (secrets template — set values in config.yaml)"
+                    f"  [green]✓[/green] wrote {self.env_path} (secrets template — set via cstation secret or config.yaml)"
                 )
             else:
                 console.print(f"  [green]✓[/green] wrote {self.env_path}")
@@ -336,8 +353,9 @@ class OdooService(ImageService):
                 ssh.run(f"chmod -R {cfg.chmod} {data_path}", sudo=True)
                 console.print(f"  [green]✓[/green] chmod {cfg.chmod} {data_path}")
 
-        ssh.run(f"docker compose -f {self.compose_path} up -d", sudo=True)
-        console.print(f"  [green]✓[/green] docker compose up -d ({self.name})")
+        rt = self._runtime(cfg)
+        ssh.run(rt.compose_cmd(self.compose_path, "up -d"), sudo=True)
+        console.print(f"  [green]✓[/green] {self._compose_prefix_str(rt)} up -d ({self.name})")
 
 
 register_service("odoo", OdooService)

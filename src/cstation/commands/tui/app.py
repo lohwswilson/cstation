@@ -503,7 +503,7 @@ class CStationApp(App):
 
     @work(thread=True)
     def execute_plan_for_vps(self, vps_name: str) -> None:
-        self.call_from_thread(self.log_message, f"\n[bold cyan]▶ Running: cstation docker plan {vps_name}[/bold cyan]")
+        self.call_from_thread(self.log_message, f"\n[bold cyan]▶ Running: cstation container plan {vps_name}[/bold cyan]")
         try:
             vps_dir = _resolve_vps_dir(Path(vps_name))
             vps_data = _load_vps_config(vps_dir)
@@ -526,10 +526,10 @@ class CStationApp(App):
 
     @work(thread=True)
     def execute_docker_apply(self, vps_name: str) -> None:
-        self.call_from_thread(self.log_message, f"\n[bold cyan]▶ Running: cstation docker apply {vps_name}[/bold cyan]")
+        self.call_from_thread(self.log_message, f"\n[bold cyan]▶ Running: cstation container apply {vps_name}[/bold cyan]")
         try:
             proc = subprocess.Popen(
-                ["cstation", "docker", "apply", vps_name],
+                ["cstation", "container", "apply", vps_name],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,

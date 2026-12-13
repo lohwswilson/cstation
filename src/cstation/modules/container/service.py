@@ -157,6 +157,22 @@ class ContainerService:
                 resolved[key] = val
         return resolved
 
+    def delete_secrets(self, server_name: str, container_name: str) -> int:
+        """Delete all encrypted container secrets for a server/container scope from SecretsVault."""
+        if self.vault is None:
+            return 0
+        ref = f"{server_name}/{container_name}"
+        entries = self.vault.list_secrets(
+            self.workspace_id,
+            scope_type="container",
+            scope_ref=ref,
+        )
+        deleted = 0
+        for entry in entries:
+            if self.vault.delete_secret(self.workspace_id, "container", ref, entry["key_name"]):
+                deleted += 1
+        return deleted
+
     def migrate_from_legacy_vps_dir(
         self,
         legacy_vps_dir: Path,

@@ -71,6 +71,7 @@ class ContainerConfig(BaseModel):
     apiVersion: str = "cstation/v1"
     kind: str = "Container"
     name: str = ""
+    runtime: str = "docker"
     image: Optional[str] = None
     enabled: bool = True
     state: str = "present"

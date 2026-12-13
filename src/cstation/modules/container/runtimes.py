@@ -15,17 +15,39 @@ class ContainerRuntime(Protocol):
 
     def is_available_cmd(self) -> str: ...
 
+    def info_check_cmd(self) -> str: ...
+
+    def compose_version_check_cmd(self) -> str: ...
+
+    def network_ls_cmd(self) -> str: ...
+
     def ps_cmd(self, name_filter: Optional[str] = None) -> str: ...
+
+    def ps_names_cmd(self, *, all: bool = False) -> str: ...
 
     def inspect_cmd(self, container_name: str, fmt: Optional[str] = None) -> str: ...
 
+    def image_inspect_check_cmd(self, ref: str) -> str: ...
+
     def logs_cmd(self, container_name: str, *, tail: int = 100, follow: bool = False) -> str: ...
+
+    def compose_cmd(self, compose_path: str, *args: str) -> str: ...
 
     def compose_up_cmd(self, compose_dir: str, *, detach: bool = True) -> str: ...
 
     def compose_down_cmd(self, compose_dir: str, *, volumes: bool = False) -> str: ...
 
     def compose_pull_cmd(self, compose_dir: str) -> str: ...
+
+    def tag_cmd(self, src: str, dst: str) -> str: ...
+
+    def rmi_cmd(self, ref: str) -> str: ...
+
+    def stop_cmd(self, container_name: str) -> str: ...
+
+    def rm_cmd(self, container_name: str, *, force: bool = True) -> str: ...
+
+    def exec_cmd(self, container_name: str, inner_cmd: str) -> str: ...
 
 
 class _BaseCLIRuntime:
@@ -38,11 +60,25 @@ class _BaseCLIRuntime:
     def is_available_cmd(self) -> str:
         return f"command -v {shlex.quote(self.binary)}"
 
+    def info_check_cmd(self) -> str:
+        return f"{self.binary} info >/dev/null 2>&1 && echo ok || echo missing"
+
+    def compose_version_check_cmd(self) -> str:
+        prefix = " ".join(self.compose_prefix)
+        return f"{prefix} version >/dev/null 2>&1 && echo ok || echo missing"
+
+    def network_ls_cmd(self) -> str:
+        return f"{self.binary} network ls --format '{{{{.Name}}}}' 2>/dev/null"
+
     def ps_cmd(self, name_filter: Optional[str] = None) -> str:
         cmd = f"{self.binary} ps -a --format '{{{{json .}}}}'"
         if name_filter:
             cmd += f" --filter {shlex.quote(f'name={name_filter}')}"
         return cmd
+
+    def ps_names_cmd(self, *, all: bool = False) -> str:
+        flag = " -a" if all else ""
+        return f"{self.binary} ps{flag} --format '{{{{.Names}}}}\\t{{{{.Image}}}}\\t{{{{.ID}}}}'"
 
     def inspect_cmd(self, container_name: str, fmt: Optional[str] = None) -> str:
         parts = [self.binary, "inspect"]
@@ -51,12 +87,22 @@ class _BaseCLIRuntime:
         parts.append(shlex.quote(container_name))
         return " ".join(parts)
 
+    def image_inspect_check_cmd(self, ref: str) -> str:
+        return f"{self.binary} image inspect {shlex.quote(ref)} >/dev/null 2>&1 && echo ok || echo missing"
+
     def logs_cmd(self, container_name: str, *, tail: int = 100, follow: bool = False) -> str:
         parts = [self.binary, "logs", "--tail", str(int(tail))]
         if follow:
             parts.append("-f")
         parts.append(shlex.quote(container_name))
         return " ".join(parts)
+
+    def compose_cmd(self, compose_path: str, *args: str) -> str:
+        prefix = " ".join(self.compose_prefix)
+        base = f"{prefix} -f {compose_path}"
+        if args:
+            return f"{base} {' '.join(args)}"
+        return base
 
     def _compose_in_dir(self, compose_dir: str, args: list[str]) -> str:
         prefix = " ".join(self.compose_prefix)
@@ -77,6 +123,22 @@ class _BaseCLIRuntime:
 
     def compose_pull_cmd(self, compose_dir: str) -> str:
         return self._compose_in_dir(compose_dir, ["pull"])
+
+    def tag_cmd(self, src: str, dst: str) -> str:
+        return f"{self.binary} tag {shlex.quote(src)} {shlex.quote(dst)}"
+
+    def rmi_cmd(self, ref: str) -> str:
+        return f"{self.binary} rmi {shlex.quote(ref)}"
+
+    def stop_cmd(self, container_name: str) -> str:
+        return f"{self.binary} stop {shlex.quote(container_name)}"
+
+    def rm_cmd(self, container_name: str, *, force: bool = True) -> str:
+        force_flag = "-f " if force else ""
+        return f"{self.binary} rm {force_flag}{shlex.quote(container_name)}"
+
+    def exec_cmd(self, container_name: str, inner_cmd: str) -> str:
+        return f"{self.binary} exec {container_name} {inner_cmd}"
 
 
 class DockerRuntime(_BaseCLIRuntime):

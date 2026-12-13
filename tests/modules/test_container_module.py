@@ -226,3 +226,294 @@ def test_container_and_docker_cli_parity():
     for sub in ("plan", "apply", "upgrade", "rollback", "status", "import", "rm"):
         assert sub in r_ctr.output
         assert sub in r_doc.output
+
+
+def test_container_cli_podman_runtime_commands(tmp_path, monkeypatch):
+    import json
+
+    vps_dir = tmp_path / "vps" / "podman-node"
+    vps_dir.mkdir(parents=True)
+    (vps_dir / "vps.yaml").write_text(
+        (
+            "apiVersion: cstation/v1\n"
+            "kind: VPS\n"
+            "identity:\n  name: podman-node\n"
+            "access:\n  host: 10.0.0.20\n  user: root\n  port: 22\n"
+            "docker:\n  networks: [PW_NET]\n"
+        ),
+        encoding="utf-8",
+    )
+    (vps_dir / "app.yaml").write_text(
+        (
+            "apiVersion: cstation/v1\n"
+            "kind: Container\n"
+            "name: app\n"
+            "runtime: podman\n"
+            "enabled: true\n"
+            "image: nginx:alpine\n"
+            "container_name: app\n"
+            "network: PW_NET\n"
+        ),
+        encoding="utf-8",
+    )
+
+    recorded: list[str] = []
+
+    class _Res:
+        def __init__(self, stdout: str = "", exited: int = 0):
+            self.stdout = stdout
+            self.stderr = ""
+            self.exited = exited
+
+    def mock_run(self, command, hide=True, sudo=False):
+        recorded.append(command)
+        if "podman info" in command:
+            return _Res("ok")
+        if "podman compose version" in command:
+            return _Res("ok")
+        if "podman network ls" in command:
+            return _Res("PW_NET\n")
+        if "podman inspect --format '{{.Image}}'" in command:
+            return _Res("sha256:oldpod")
+        if "podman inspect --format '{{.State.Status}}'" in command:
+            return _Res("running")
+        if "podman ps --format" in command:
+            return _Res("app\tnginx:alpine\t12345\n")
+        if "podman inspect imported_c" in command:
+            return _Res(
+                json.dumps(
+                    [
+                        {
+                            "Name": "/imported_c",
+                            "Config": {"Image": "redis:7", "Env": []},
+                            "HostConfig": {"PortBindings": {}, "RestartPolicy": {"Name": "always"}},
+                            "Mounts": [],
+                            "NetworkSettings": {"Networks": {"PW_NET": {}}},
+                        }
+                    ]
+                )
+            )
+        if "manifest.json" in command:
+            return _Res(
+                json.dumps(
+                    {
+                        "timestamp": "20261213-000000",
+                        "service": "app",
+                        "image": "nginx:alpine",
+                        "rollback_image_tag": "cstation-rollback/app:20261213-000000",
+                        "backed_up_paths": [],
+                    }
+                )
+            )
+        if "podman image inspect" in command:
+            return _Res("ok")
+        return _Res("")
+
+    monkeypatch.setattr("cstation.commands.docker.main.SSHManager.run", mock_run)
+    monkeypatch.setattr("cstation.commands.vps.main.SSHManager.run", mock_run)
+
+    r_plan = runner.invoke(app, ["container", "plan", str(vps_dir)])
+    assert r_plan.exit_code == 0
+    assert any("podman info" in c for c in recorded)
+    assert any("podman compose -f /var/lib/app/docker-compose.yml ps -q" in c for c in recorded)
+
+    recorded.clear()
+    r_apply = runner.invoke(app, ["container", "apply", str(vps_dir), "--yes"])
+    assert r_apply.exit_code == 0
+    assert any("podman compose -f /var/lib/app/docker-compose.yml up -d" in c for c in recorded)
+
+    recorded.clear()
+    r_status = runner.invoke(app, ["container", "status", str(vps_dir), "--output", "json"])
+    assert r_status.exit_code == 0
+    status_items = json.loads(r_status.output)
+    assert status_items[0]["runtime"] == "podman"
+    assert any("podman compose -f /var/lib/app/docker-compose.yml ps --format json" in c for c in recorded)
+
+    recorded.clear()
+    r_upgrade = runner.invoke(app, ["container", "upgrade", str(vps_dir), "--yes"])
+    assert r_upgrade.exit_code == 0
+    assert any("podman tag sha256:oldpod cstation-rollback/app:" in c for c in recorded)
+    assert any("podman compose -f /var/lib/app/docker-compose.yml pull" in c for c in recorded)
+
+    recorded.clear()
+    r_rollback = runner.invoke(app, ["container", "rollback", str(vps_dir), "-c", "app", "--yes"])
+    assert r_rollback.exit_code == 0
+    assert any("podman image inspect" in c for c in recorded)
+    assert any("podman tag cstation-rollback/app:20261213-000000 nginx:alpine" in c for c in recorded)
+
+    recorded.clear()
+    r_import = runner.invoke(app, ["container", "import", str(vps_dir), "imported_c", "--runtime", "podman"])
+    assert r_import.exit_code == 0
+    assert (vps_dir / "imported_c.yaml").is_file()
+    assert "runtime: podman" in (vps_dir / "imported_c.yaml").read_text(encoding="utf-8")
+    assert any("podman inspect imported_c" in c for c in recorded)
+
+    recorded.clear()
+    r_rm = runner.invoke(app, ["container", "rm", str(vps_dir), "app", "--yes", "--keep-secrets"])
+    assert r_rm.exit_code == 0
+    assert any("podman compose -f /var/lib/app/docker-compose.yml down" in c for c in recorded)
+
+    r_bad = runner.invoke(app, ["container", "plan", str(vps_dir), "--runtime", "lxc"])
+    assert r_bad.exit_code == 1
+    assert "Unsupported container runtime" in r_bad.output
+
+
+def test_container_cli_sqlite_and_vault_lifecycle(tmp_path, monkeypatch):
+    import json
+
+    db_path = tmp_path / "cstation.db"
+    cfg_dir = tmp_path / "cfg"
+    cfg_dir.mkdir()
+    monkeypatch.setenv("CSTATION_DB", str(db_path))
+    monkeypatch.setenv("CSTATION_CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setenv(ENV_MASTER_KEY, generate_master_key())
+
+    db = CoreDB(db_path)
+    vault = SecretsVault(db, key_provider=EnvKeyProvider())
+    rt = CoreRuntime(db=db, vault=vault)
+    rt.activate_workspace_modules(["server", "container"])
+
+    ServerRepository(db).upsert_node("default", _sample_server("sql-node", "10.10.0.5"))
+    repo = ContainerRepository(db)
+    repo.upsert_container(
+        "default",
+        "sql-node",
+        {
+            "apiVersion": "cstation/v1",
+            "kind": "Container",
+            "name": "web",
+            "runtime": "docker",
+            "image": "nginx:alpine",
+            "secrets": ["API_TOKEN"],
+        },
+        fragment_name="web",
+    )
+    vault.set_secret("default", "container", "sql-node/web", "API_TOKEN", "vault-secret-123")
+
+    recorded: list[str] = []
+
+    class _Res:
+        def __init__(self, stdout: str = "", exited: int = 0):
+            self.stdout = stdout
+            self.stderr = ""
+            self.exited = exited
+
+    def mock_run(self, command, hide=True, sudo=False):
+        recorded.append(command)
+        if "docker info" in command:
+            return _Res("ok")
+        if "docker compose version" in command:
+            return _Res("ok")
+        if "docker network ls" in command:
+            return _Res("PW_NET\n")
+        if "docker compose -f /var/lib/web/docker-compose.yml ps --format json" in command:
+            return _Res(json.dumps({"Name": "web", "State": "running"}))
+        if "docker inspect imported_sql" in command:
+            return _Res(
+                json.dumps(
+                    [
+                        {
+                            "Name": "/imported_sql",
+                            "Config": {"Image": "redis:7", "Env": []},
+                            "HostConfig": {"PortBindings": {}, "RestartPolicy": {"Name": "always"}},
+                            "Mounts": [],
+                            "NetworkSettings": {"Networks": {"PW_NET": {}}},
+                        }
+                    ]
+                )
+            )
+        return _Res("")
+
+    monkeypatch.setattr("cstation.commands.docker.main.SSHManager.run", mock_run)
+    monkeypatch.setattr("cstation.commands.vps.main.SSHManager.run", mock_run)
+
+    # Plan resolves Vault secret without warning about missing secrets
+    r_plan = runner.invoke(app, ["container", "plan", "sql-node"])
+    assert r_plan.exit_code == 0
+    assert "secrets not configured" not in r_plan.output.lower()
+
+    # Apply uses secrets from Vault
+    r_apply = runner.invoke(app, ["container", "apply", "sql-node", "--yes"])
+    assert r_apply.exit_code == 0
+    assert "secrets from vault" in r_apply.output.lower()
+
+    # Status saves last_status snapshot to mod_container_units
+    r_status = runner.invoke(app, ["container", "status", "sql-node", "--output", "json"])
+    assert r_status.exit_code == 0
+    assert json.loads(r_status.output)[0]["state"] == "running"
+    unit_after_status = repo.get_container("default", "sql-node", "web")
+    assert unit_after_status is not None
+    assert unit_after_status["last_status"]["state"] == "running"
+
+    # Import writes into SQLite when server has no YAML dir
+    r_import = runner.invoke(app, ["container", "import", "sql-node", "imported_sql"])
+    assert r_import.exit_code == 0
+    assert repo.get_container("default", "sql-node", "imported_sql") is not None
+
+    # Remove deletes SQLite unit and Vault secrets
+    r_rm = runner.invoke(app, ["container", "rm", "sql-node", "web", "--yes"])
+    assert r_rm.exit_code == 0
+    assert repo.get_container("default", "sql-node", "web") is None
+    assert vault.list_secrets("default", scope_type="container", scope_ref="sql-node/web") == []
+
+
+def test_container_apply_prune_removes_undeclared_containers(tmp_path, monkeypatch):
+    vps_dir = tmp_path / "vps" / "prune-node"
+    vps_dir.mkdir(parents=True)
+    (vps_dir / "vps.yaml").write_text(
+        (
+            "apiVersion: cstation/v1\n"
+            "kind: VPS\n"
+            "identity:\n  name: prune-node\n"
+            "access:\n  host: 10.0.0.30\n  user: root\n  port: 22\n"
+            "docker:\n  networks: [PW_NET]\n"
+        ),
+        encoding="utf-8",
+    )
+    (vps_dir / "declared.yaml").write_text(
+        (
+            "apiVersion: cstation/v1\n"
+            "kind: Container\n"
+            "name: declared\n"
+            "enabled: true\n"
+            "image: nginx:alpine\n"
+            "container_name: PRUNE_declared\n"
+            "network: PW_NET\n"
+        ),
+        encoding="utf-8",
+    )
+
+    recorded: list[str] = []
+
+    class _Res:
+        def __init__(self, stdout: str = "", exited: int = 0):
+            self.stdout = stdout
+            self.stderr = ""
+            self.exited = exited
+
+    def mock_run(self, command, hide=True, sudo=False):
+        recorded.append(command)
+        if "docker info" in command:
+            return _Res("ok")
+        if "docker compose version" in command:
+            return _Res("ok")
+        if "docker network ls" in command:
+            return _Res("PW_NET\n")
+        if "docker ps --format" in command:
+            return _Res("PRUNE_declared\tnginx:alpine\t111\nrogue_container\talpine:latest\t222\n")
+        return _Res("")
+
+    monkeypatch.setattr("cstation.commands.docker.main.SSHManager.run", mock_run)
+    monkeypatch.setattr("cstation.commands.vps.main.SSHManager.run", mock_run)
+
+    # Cannot combine --prune with --container
+    r_bad = runner.invoke(app, ["container", "apply", str(vps_dir), "-c", "declared", "--prune", "--yes"])
+    assert r_bad.exit_code == 1
+    assert "--prune" in r_bad.output
+
+    r_ok = runner.invoke(app, ["container", "apply", str(vps_dir), "--prune", "--yes"])
+    assert r_ok.exit_code == 0
+    assert "pruned rogue_container" in r_ok.output.lower()
+    assert any("docker stop rogue_container" in c for c in recorded)
+    assert any("docker rm -f rogue_container" in c for c in recorded)
+    assert not any("PRUNE_declared" in c and ("docker stop" in c or "docker rm" in c) for c in recorded)

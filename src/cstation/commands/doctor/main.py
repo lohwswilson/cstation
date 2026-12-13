@@ -118,7 +118,7 @@ def run_doctor_checks() -> list[dict[str, Any]]:
                 "config_dir",
                 "warn",
                 f"{cfg_dir} does not exist",
-                "Run 'cstation vps add' or 'cstation config import' to initialize",
+                "Run 'cstation server add' or 'cstation config import' to initialize",
             )
         )
 
@@ -275,6 +275,34 @@ def run_doctor_checks() -> list[dict[str, Any]]:
         )
     except Exception as e:
         checks.append(_check_item("modules", "warn", f"Module discovery error: {e}"))
+
+    # 11. Module doctor_checks extension hooks (only when CoreDB already exists)
+    if core_db_path.is_file():
+        try:
+            from cstation.core.db import CoreDB
+            from cstation.core.runtime import CoreRuntime
+
+            rt = CoreRuntime(db=CoreDB(core_db_path))
+            rt.activate_workspace_modules()
+            mod_ctx = rt.module_context()
+            for hook_name, hook_fn in sorted(rt.extensions.get("doctor_checks").items()):
+                try:
+                    res = hook_fn(mod_ctx)
+                    if isinstance(res, dict):
+                        checks.append(
+                            _check_item(
+                                str(res.get("check") or hook_name),
+                                str(res.get("status") or "ok"),
+                                str(res.get("detail") or ""),
+                                str(res.get("hint") or ""),
+                            )
+                        )
+                    else:
+                        checks.append(_check_item(hook_name, "ok", str(res)))
+                except Exception as exc:
+                    checks.append(_check_item(hook_name, "warn", f"Hook error: {exc}"))
+        except Exception as e:
+            checks.append(_check_item("module_doctor_checks", "warn", f"Module doctor hooks error: {e}"))
 
     return checks
 

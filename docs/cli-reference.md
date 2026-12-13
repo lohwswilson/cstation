@@ -163,21 +163,24 @@ cstation server remove <server-name-or-path> --force --output json
 Declarative container management across pluggable runtimes (**Docker** default, **Podman** supported) with automatic compose, `.env`, and reverse-proxy generation. `cstation docker` is kept as a permanent backward-compatible alias for all subcommands.
 
 ### `cstation container import`
-Scrape running containers from a server into local declarative YAML fragments.
+Scrape running containers from a server into declarative YAML fragments and SQLite (`mod_container_units` when initialized).
 
 ```bash
 cstation container import <server> [CONTAINER] [OPTIONS]
 ```
 - `--all`: Import all running containers on the target server.
 - `--name, -n TEXT`: Custom name for the generated fragment file.
-- `--force`: Overwrite existing fragment file.
+- `--runtime, -r [docker|podman]`: Container runtime to inspect (`docker` default).
+- `--force`: Overwrite existing fragment file or SQLite unit.
 
 ### `cstation container status`
-Display running state vs declared state of all managed containers on the server.
+Display running state vs declared state of all managed containers on the server (and persist status snapshots to SQLite when initialized).
 
 ```bash
 cstation container status <server> [OPTIONS]
 ```
+- `--service, -s TEXT` / `--container, -c TEXT`: Target a specific container only.
+- `--runtime, -r [docker|podman]`: Override runtime for status inspection.
 - `--output, -o [table|json|yaml]`: Output format (default: `table`). Use `json` for AI agents.
 
 ### `cstation container plan`
@@ -187,6 +190,7 @@ Dry-run container configurations and preview compose changes.
 cstation container plan <server> [OPTIONS]
 ```
 - `--service, -s TEXT` / `--container, -c TEXT`: Target a specific container only.
+- `--runtime, -r [docker|podman]`: Override container runtime (`docker` or `podman`).
 - `--detailed-exitcode`: Exit with code `2` if changes are detected (`0` = no changes, `1` = error).
 
 ### `cstation container apply`
@@ -196,7 +200,51 @@ Deploy, update, or restart declared container stacks on the remote server.
 cstation container apply <server> [OPTIONS]
 ```
 - `--service, -s TEXT` / `--container, -c TEXT`: Target a specific container only.
+- `--runtime, -r [docker|podman]`: Override container runtime (`docker` or `podman`).
+- `--prune`: Stop and remove undeclared running containers on the server (cannot be combined with `--service`/`--container`).
 - `--yes, -y`: Skip interactive confirmation.
+
+### `cstation container upgrade`
+Pull latest images, snapshot the current image and optional `backup_paths`, and recreate declared container services.
+
+```bash
+cstation container upgrade <server> [OPTIONS]
+```
+- `--service, -s TEXT` / `--container, -c TEXT`: Target a specific container only.
+- `--runtime, -r [docker|podman]`: Override container runtime (`docker` or `podman`).
+- `--backup / --no-backup`: Snapshot current image and declared `backup_paths` before upgrading (default: enabled).
+- `--max-backup-mb INT`: Maximum total size (MB) for cold data backups (default: `500`).
+- `--keep-snapshots INT`: Number of rollback snapshots to retain per container (default: `3`).
+- `--yes, -y`: Skip interactive confirmation.
+- `--dry-run`: Preview upgrade actions without executing.
+
+### `cstation container rollback`
+List upgrade snapshots or roll back a container to a previous snapshot.
+
+```bash
+cstation container rollback <server> -c <container> [OPTIONS]
+```
+- `--container, -c TEXT` / `--service, -s TEXT`: Container service name to roll back (required).
+- `--runtime, -r [docker|podman]`: Override container runtime (`docker` or `podman`).
+- `--list, -l`: List available rollback snapshots.
+- `--snapshot TEXT`: Specific snapshot timestamp to restore (defaults to latest).
+- `--output, -o [table|json|yaml]`: Output format for `--list` (default: `table`).
+- `--yes, -y`: Skip interactive confirmation.
+- `--dry-run`: Preview rollback actions without executing.
+
+### `cstation container rm` / `cstation container remove`
+Stop and remove a container service on the remote server and clean up local YAML, SQLite units, and secrets.
+
+```bash
+cstation container rm <server> <container> [OPTIONS]
+```
+- `--runtime, -r [docker|podman]`: Override container runtime (`docker` or `podman`).
+- `--volumes, -v`: Also remove named volumes associated with the container stack.
+- `--purge-local / --keep-local`: Delete local YAML configuration and SQLite unit (default: `--purge-local`).
+- `--archive`: Rename local YAML to `.yaml.disabled` instead of deleting.
+- `--clean-secrets / --keep-secrets`: Purge container secrets from `config.yaml` and `SecretsVault` (default: `--clean-secrets`).
+- `--yes, -y`: Skip interactive confirmation.
+- `--dry-run`: Preview removal actions without executing.
 
 ---
 
