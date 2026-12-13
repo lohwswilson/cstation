@@ -48,8 +48,8 @@ uv tool install --editable . --force
 # Inspect available commands
 cstation --help
 
-# List managed VPS nodes (cached <100ms telemetry)
-cstation vps list
+# List managed servers / VPS nodes (cached <100ms telemetry)
+cstation server list  # (alias: cstation vps list)
 
 # Launch the interactive TUI dashboard
 cstation tui

@@ -113,22 +113,22 @@ Important: upload your SSH public key during creation so root key-based auth wor
 
 ## 5. Initialize VPS Config
 
-`vps init` connects via SSH, collects hardware/OS facts, and writes a starter `vps.yaml`. It is **read-only** — no changes are made to the server.
+`cstation server init` (permanent alias: `cstation vps init`) connects via SSH, collects hardware/OS facts, and writes a starter `vps.yaml`. It is **read-only** — no changes are made to the server.
 
 ### From a cloud provider
 
 ```bash
 # Hetzner VPS by server ID
-uv run cstation vps init hetzner/personal:12345678 --stage prod
+uv run cstation server init hetzner/personal:12345678 --stage prod
 
 # Hetzner VPS by name
-uv run cstation vps init hetzner/personal:sg01.example.com --stage prod
+uv run cstation server init hetzner/personal:sg01.example.com --stage prod
 ```
 
 ### Static provider (any server with SSH)
 
 ```bash
-uv run cstation vps init 1.2.3.4 --port 22 --user root
+uv run cstation server init 1.2.3.4 --port 22 --user root
 ```
 
 This creates:
@@ -216,7 +216,7 @@ docker:
 ### Preview
 
 ```bash
-uv run cstation vps plan sg01.example.com
+uv run cstation server plan sg01.example.com
 ```
 
 This dry-runs all 13 phases and shows exactly what will change.
@@ -224,7 +224,7 @@ This dry-runs all 13 phases and shows exactly what will change.
 ### Apply
 
 ```bash
-uv run cstation vps apply sg01.example.com --yes
+uv run cstation server apply sg01.example.com --yes
 ```
 
 The 13-phase pipeline runs sequentially:
@@ -248,7 +248,7 @@ The 13-phase pipeline runs sequentially:
 To run a single phase (e.g., after editing firewall rules):
 
 ```bash
-uv run cstation vps apply sg01.example.com --phase firewall --yes
+uv run cstation server apply sg01.example.com --phase firewall --yes
 ```
 
 ---
@@ -588,13 +588,13 @@ This creates the database, imports the SQL dump, restores the filestore, and fix
 
 ```bash
 # Check server health (load, RAM, disk, Docker status)
-uv run cstation vps status sg01.example.com
+uv run cstation server status sg01.example.com
 
 # Force live refresh (bypasses cache)
-uv run cstation vps status sg01.example.com --refresh
+uv run cstation server status sg01.example.com --refresh
 
-# List all VPSes with cached health metrics
-uv run cstation vps list
+# List all servers with cached health metrics
+uv run cstation server list
 
 # Preview changes before applying
 uv run cstation docker plan sg01.example.com
@@ -661,9 +661,9 @@ Don't open container ports in UFW — Docker manages iptables rules directly. UF
 |------|---------|----------|
 | Install | `uv pip install -e .` | 30s |
 | Global config | Create `~/.config/cstation/config.yaml` | 5m |
-| VPS init | `cstation vps init ...` | 10s |
+| VPS init | `cstation server init ...` | 10s |
 | Customize vps.yaml | Edit file | 5m |
-| Apply OS+Docker | `cstation vps apply ... --yes` | 3-5m |
+| Apply OS+Docker | `cstation server apply ... --yes` | 3-5m |
 | Create fragments | 3 YAML files | 10m |
 | Deploy containers | `cstation docker apply ... --yes` | 2m |
 | Sync Odoo code | `cstation odoo sync ...` | 1-5m |

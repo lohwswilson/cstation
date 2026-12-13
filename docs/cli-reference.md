@@ -7,7 +7,7 @@
 ## 📑 Table of Contents
 
 1. [Global Options](#global-options)
-2. [`cstation vps` - VPS Lifecycle & Infrastructure](#1-cstation-vps)
+2. [`cstation server` - Server & VPS Lifecycle (alias: `vps`)](#1-cstation-server)
 3. [`cstation docker` - Declarative Container Stacks](#2-cstation-docker)
 4. [`cstation odoo` - Odoo Application Workflows](#3-cstation-odoo)
 5. [`cstation image` - Docker Image Build & Push](#4-cstation-image)
@@ -35,53 +35,54 @@ cstation [OPTIONS] COMMAND [ARGS]...
 
 - `--version`: Print CLI version and exit.
 - `--verbose, -v`: Show detailed configuration loading steps and full tracebacks on errors.
+- `--workspace, -w TEXT`: Active SQLite workspace name or ID (overrides `CSTATION_WORKSPACE`).
 - `--help`: Show top-level help and list all registered command groups.
 - `--install-completion` / `--show-completion`: Install or display shell completion scripts.
 
 ---
 
-## 1. `cstation vps`
+## 1. `cstation server`
 
-Manage the lifecycle, security baseline, and OS-level configuration of remote servers.
+Manage the lifecycle, security baseline, and OS-level configuration of remote servers (VPS, bare-metal, cloud). `cstation vps` is kept as a permanent backward-compatible alias for all subcommands.
 
-### `cstation vps list`
-List all managed VPS instances with live or cached health metrics (load average, memory, disk, Docker status).
+### `cstation server list`
+List all managed server / VPS instances with live or cached health metrics (load average, memory, disk, Docker status).
 
 ```bash
-cstation vps list [OPTIONS]
+cstation server list [OPTIONS]
 ```
 - `--refresh, -r`: Force live SSH connection and bypass `.facts.json` cache.
 - `--output, -o [table|json|yaml]`: Output format (default: `table`). Use `json` for AI agents.
 
-### `cstation vps status`
-Show detailed live or cached status for a specific VPS instance.
+### `cstation server status`
+Show detailed live or cached status for a specific server / VPS instance.
 
 ```bash
-cstation vps status <vps-name-or-path> [OPTIONS]
+cstation server status <server-name-or-path> [OPTIONS]
 ```
 - `--refresh, -r`: Fetch live metrics instead of using cached facts.
 - `--output, -o [table|json|yaml]`: Output format (default: `table`). Use `json` for AI agents.
 
-### `cstation vps add`
-Add a new VPS / remote server to CStation configuration. Supports interactive configuration wizards, declarative CLI flags, offline generation, and cloud provider discovery.
+### `cstation server add`
+Add a new remote server / VPS to CStation configuration. Supports interactive configuration wizards, declarative CLI flags, offline generation, and cloud provider discovery.
 
 ```bash
 # Interactive configuration wizard
-cstation vps add
+cstation server add
 
 # Declarative non-interactive declaration
-cstation vps add prod-web-01 --host 107.155.65.47 --user root --port 22 --key ~/.ssh/id_ed25519 --stage prod
+cstation server add prod-web-01 --host 107.155.65.47 --user root --port 22 --key ~/.ssh/id_ed25519 --stage prod
 
 # Offline generation (no live SSH connection required)
-cstation vps add staging-app --host 198.51.100.5 --skip-facts
+cstation server add staging-app --host 198.51.100.5 --skip-facts
 
 # Cloud provider discovery (Hetzner, Vultr, Netcup)
-cstation vps add hetzner/ANSIS:123456
+cstation server add hetzner/ANSIS:123456
 
 # Machine-readable JSON output
-cstation vps add prod-web-01 --host 107.155.65.47 --skip-facts --output json
+cstation server add prod-web-01 --host 107.155.65.47 --skip-facts --output json
 ```
-- `[name]`: VPS identifier or cloud target (`<provider>/<account>:<id>`).
+- `[name]`: Server identifier or cloud target (`<provider>/<account>:<id>`).
 - `--host, -H TEXT`: Target hostname or IP address (defaults to name for static hosts).
 - `--stage, -s [prod|staging|dev]`: Environment stage (default: `prod`).
 - `--provider, -p [static|hetzner|vultr|netcup]`: Provider type (default: `static`).
@@ -95,11 +96,11 @@ cstation vps add prod-web-01 --host 107.155.65.47 --skip-facts --output json
 - `--interactive, -i`: Force interactive wizard.
 - `--output, -o [text|json|yaml]`: Output format (default: `text`). Use `json` for AI agents.
 
-### `cstation vps init`
-Initialize a new local VPS configuration by scanning a remote server via SSH (or cloud API). Legacy alias for `cstation vps add`.
+### `cstation server init`
+Initialize a new local server configuration by scanning a remote server via SSH (or cloud API). Legacy alias for `cstation server add`.
 
 ```bash
-cstation vps init <target> [OPTIONS]
+cstation server init <target> [OPTIONS]
 ```
 - `<target>`: Server identifier (e.g. `sg01.synercatalyst.com` for static SSH, or `hetzner/ANSIS:123456`).
 - `--port INT`: SSH port (default: 22).
@@ -107,48 +108,49 @@ cstation vps init <target> [OPTIONS]
 - `--key PATH`: Path to private SSH key.
 - `--force`: Overwrite existing local configuration directory.
 
-### `cstation vps plan`
+### `cstation server plan`
 Dry-run the 13-phase OS setup pipeline to inspect what changes will be applied.
 
 ```bash
-cstation vps plan <vps-name-or-path> [OPTIONS]
+cstation server plan <server-name-or-path> [OPTIONS]
 ```
 - `--detailed-exitcode`: Exit with code `2` if changes are detected (`0` = no changes, `1` = error).
 
-### `cstation vps apply`
-Execute the 13-phase setup pipeline over SSH to configure the remote VPS.
+### `cstation server apply`
+Execute the 13-phase setup pipeline over SSH to configure the remote server.
 
 ```bash
-cstation vps apply <vps-name-or-path> [OPTIONS]
+cstation server apply <server-name-or-path> [OPTIONS]
 ```
 - `--yes, -y`: Skip confirmation prompt.
+- `--phase TEXT`: Run only a specific phase (e.g. `packages`, `sshd`, `firewall`, `docker_daemon`).
 
-### `cstation vps ssh`
-Open an interactive SSH shell or run a command directly on the remote VPS without manually specifying IP, port, or key.
+### `cstation server ssh`
+Open an interactive SSH shell or run a command directly on the remote server without manually specifying IP, port, or key.
 
 ```bash
 # Open interactive TTY shell
-cstation vps ssh <vps-name-or-path>
+cstation server ssh <server-name-or-path>
 
 # Run a remote command
-cstation vps ssh <vps-name-or-path> htop
+cstation server ssh <server-name-or-path> htop
 ```
 
-### `cstation vps remove` / `cstation vps rm`
-Delete a local VPS configuration directory (`~/.config/cstation/vps/<name>/`) and purge associated credentials from `config.yaml`.
+### `cstation server remove` / `cstation server rm`
+Delete a local server configuration directory (`~/.config/cstation/vps/<name>/`) and purge associated credentials from `config.yaml`.
 
 ```bash
 # Interactive prompt (checks for running Docker containers first)
-cstation vps remove <vps-name-or-path>
+cstation server remove <server-name-or-path>
 
 # Non-interactive / Scripted deletion
-cstation vps remove <vps-name-or-path> --yes
+cstation server remove <server-name-or-path> --yes
 
 # Offline deletion (bypass SSH container verification)
-cstation vps remove <vps-name-or-path> --yes --skip-check
+cstation server remove <server-name-or-path> --yes --skip-check
 
 # Machine-readable JSON output
-cstation vps remove <vps-name-or-path> --force --output json
+cstation server remove <server-name-or-path> --force --output json
 ```
 - `--yes, -y` / `--force, -f`: Remove without interactive confirmation.
 - `--skip-check`: Skip checking remote Docker containers before removal.
@@ -531,7 +533,7 @@ cstation module list --output json
 cstation module info odoo
 cstation module enable proxmox
 cstation module disable github
-cstation module scaffold tailscale --name "Tailscale Mesh" --depend vps
+cstation module scaffold tailscale --name "Tailscale Mesh" --depend server
 ```
 
 ---

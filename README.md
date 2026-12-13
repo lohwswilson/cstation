@@ -98,7 +98,12 @@ cstation
 ├── tui          # Interactive terminal dashboard & fuzzy command palette (Ctrl+P) (aliases: dashboard, ui)
 ├── config       # Configuration portability: export/import bundles & safety rollback
 ├── state        # SQLite operational audit logs & time-series resource telemetry
-├── vps          # VPS lifecycle (init, plan, apply, status, list, ssh, rm)
+├── doctor       # Local CLI environment, dependency, SSH key, and config diagnostics
+├── module       # Modular plugin manager (list, info, enable, disable, scaffold)
+├── workspace    # Multi-workspace SQLite management (list, create, use, rm)
+├── secret       # AES-256-GCM encrypted secrets vault (init-key, list, set, get, rm)
+├── migrate      # Non-destructive YAML & state.db migration into SQLite WAL
+├── server       # Server & VPS lifecycle (add/init, plan, apply, status, list, ssh, rm) (alias: vps)
 ├── docker       # Declarative container stacks (plan, apply, status, import, rm)
 ├── odoo         # Odoo workflows (sync, update, backup, restore)
 ├── hindsight    # Hindsight AI memory service (status, backup)
@@ -128,31 +133,33 @@ cstation tui  # (or: cstation dashboard)
 # - [q]: Quit
 ```
 
-### 2. VPS Fleet Lifecycle & Remote Shell
+### 2. Server & VPS Fleet Lifecycle & Remote Shell
+
+> `cstation server` is the canonical command group; `cstation vps` works identically as a permanent alias.
 
 ```bash
 # Add a new remote server (interactive wizard or non-interactive flags)
-cstation vps add
-cstation vps add prod-web-01 --host 107.155.65.47 --user root --stage prod
-cstation vps add staging-app --host 198.51.100.5 --skip-facts
+cstation server add
+cstation server add prod-web-01 --host 107.155.65.47 --user root --stage prod
+cstation server add staging-app --host 198.51.100.5 --skip-facts
 
-# List all VPS nodes with parallel live telemetry refresh
-cstation vps list --refresh
+# List all server / VPS nodes with parallel live telemetry refresh
+cstation server list --refresh
 
 # View live hardware metrics for a specific node
-cstation vps status sg01.synercatalyst.com
+cstation server status sg01.synercatalyst.com
 
 # Open direct interactive SSH shell
-cstation vps ssh sg01.synercatalyst.com
+cstation server ssh sg01.synercatalyst.com
 
 # Dry-run 13-phase OS setup pipeline
-cstation vps plan sg01.synercatalyst.com
+cstation server plan sg01.synercatalyst.com
 
 # Apply complete hardened OS baseline (firewall, swap, BBR tuning, fail2ban, docker)
-cstation vps apply sg01.synercatalyst.com --yes
+cstation server apply sg01.synercatalyst.com --yes
 
-# Remove a VPS from local configuration and purge its secrets
-cstation vps remove prod-web-01 --yes
+# Remove a server from local configuration and purge its secrets
+cstation server remove prod-web-01 --yes
 ```
 
 ### 3. Declarative Docker Containers

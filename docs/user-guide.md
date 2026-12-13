@@ -9,7 +9,7 @@ Welcome to the **CStation User Guide**. This document provides an end-to-end wal
 1. [Introduction & Core Concepts](#1-introduction-core-concepts)
 2. [Installation & Setup](#2-installation-setup)
 3. [Interactive TUI Dashboard & Command Palette](#3-interactive-tui-dashboard-command-palette)
-4. [VPS Fleet Lifecycle & OS Hardening](#4-vps-fleet-lifecycle-os-hardening)
+4. [Server & VPS Fleet Lifecycle & OS Hardening](#4-server-vps-fleet-lifecycle-os-hardening)
 5. [Declarative Docker Container Stacks](#5-declarative-docker-container-stacks)
 6. [Enterprise Odoo Operations](#6-enterprise-odoo-operations)
 7. [AI Memory Service (Hindsight)](#7-ai-memory-service-hindsight)
@@ -123,28 +123,28 @@ cstation tui
 
 ---
 
-## 4. VPS Fleet Lifecycle & OS Hardening
+## 4. Server & VPS Fleet Lifecycle & OS Hardening
 
-CStation manages bare-metal and cloud VPS instances across Hetzner, Vultr, Netcup, and static hosts.
+CStation manages bare-metal and cloud VPS instances across Hetzner, Vultr, Netcup, and static hosts. `cstation server` is the canonical command group (`cstation vps` works identically as a permanent alias).
 
 ### Adding a VPS or Remote Server
 You can add a server interactively, non-interactively via CLI flags, or offline before the machine is booted:
 
 ```bash
 # 1. Interactive configuration wizard (prompts for Name, Host, User, Port, Key, Stage)
-cstation vps add
+cstation server add
 
 # 2. Non-interactive CLI flags (ideal for scripts and AI agents)
-cstation vps add prod-web-01 --host 107.155.65.47 --user root --port 22 --key ~/.ssh/id_ed25519 --stage prod
+cstation server add prod-web-01 --host 107.155.65.47 --user root --port 22 --key ~/.ssh/id_ed25519 --stage prod
 
 # 3. Offline / Pre-boot declaration (generates starter vps.yaml without live SSH probe)
-cstation vps add staging-app --host 198.51.100.5 --skip-facts
+cstation server add staging-app --host 198.51.100.5 --skip-facts
 
 # 4. Cloud provider import (Hetzner, Vultr, Netcup)
-cstation vps add hetzner/ANSIS:123456
+cstation server add hetzner/ANSIS:123456
 
 # 5. Machine-readable JSON output for automated pipelines
-cstation vps add prod-web-01 --host 107.155.65.47 --skip-facts --output json
+cstation server add prod-web-01 --host 107.155.65.47 --skip-facts --output json
 ```
 
 ### Removing a VPS / Remote Server
@@ -152,28 +152,28 @@ Safely delete a server's local configuration directory (`~/.config/cstation/vps/
 
 ```bash
 # Interactive prompt (checks for running Docker containers first)
-cstation vps remove prod-web-01
+cstation server remove prod-web-01
 
 # Non-interactive / Force removal (ideal for AI agents and scripts)
-cstation vps remove prod-web-01 --yes
+cstation server remove prod-web-01 --yes
 
 # Offline removal (skip SSH container check if server is already destroyed or unreachable)
-cstation vps remove prod-web-01 --yes --skip-check
+cstation server remove prod-web-01 --yes --skip-check
 
 # Machine-readable JSON output
-cstation vps remove prod-web-01 --force --output json
+cstation server remove prod-web-01 --force --output json
 ```
 
 ### Inspecting Fleet Status
 ```bash
-# List all VPS instances with parallel hardware telemetry (<100ms cached)
-cstation vps list
+# List all server / VPS instances with parallel hardware telemetry (<100ms cached)
+cstation server list
 
 # Force live SSH telemetry refresh across all servers
-cstation vps list --refresh
+cstation server list --refresh
 
 # View live hardware metrics for a specific node
-cstation vps status sg05.ansis.com.sg
+cstation server status sg05.ansis.com.sg
 ```
 
 ### The 12-Phase OS Setup Pipeline
@@ -193,20 +193,20 @@ When provisioning a new VPS or updating system baselines, CStation executes an i
 
 ```bash
 # Dry-run: inspect what would change without modifying the server
-cstation vps plan sg05.ansis.com.sg
+cstation server plan sg05.ansis.com.sg
 
 # Apply: execute the setup pipeline
-cstation vps apply sg05.ansis.com.sg --yes
+cstation server apply sg05.ansis.com.sg --yes
 ```
 
 ### Remote Shell Access
 Connect to any server over SSH without looking up IP addresses or keys:
 ```bash
 # Interactive TTY shell
-cstation vps ssh sg05.ansis.com.sg
+cstation server ssh sg05.ansis.com.sg
 
 # Run remote one-liner
-cstation vps ssh sg05.ansis.com.sg "docker ps"
+cstation server ssh sg05.ansis.com.sg "docker ps"
 ```
 
 ---
@@ -398,8 +398,8 @@ All read and inspection commands support `--output json` with pure JSON output (
 
 | Command | Output Structure | Typical Agent Use Case |
 | :--- | :--- | :--- |
-| `cstation vps list --output json` | Array of VPS dicts | Fleet discovery and IP resolution |
-| `cstation vps status <vps> --output json` | Full hardware & facts dict | CPU, RAM, Disk, Docker telemetry checks |
+| `cstation server list --output json` | Array of server / VPS dicts | Fleet discovery and IP resolution |
+| `cstation server status <server> --output json` | Full hardware & facts dict | CPU, RAM, Disk, Docker telemetry checks |
 | `cstation docker status <vps> --output json` | Array of container service states | Verification that containers are running |
 | `cstation dns zones --output json` | Array of zone dicts (`id`, `name`, `status`) | Resolving Cloudflare Zone IDs |
 | `cstation hindsight status <vps> --output json` | Hindsight container & backup dict | Automated backup verification |
@@ -415,7 +415,7 @@ import json
 
 # Agent runs command with --output json
 res = subprocess.run(
-    ["cstation", "vps", "status", "sg05.ansis.com.sg", "--output", "json"],
+    ["cstation", "server", "status", "sg05.ansis.com.sg", "--output", "json"],
     capture_output=True,
     text=True,
     check=True,

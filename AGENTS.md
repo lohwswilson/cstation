@@ -16,13 +16,13 @@ Guidance for AI coding agents (Claude Code, Hermes, Aider, …) working in this 
 
 ## Architecture
 
-**Entry point** — `src/cstation/main.py` is a Typer app that registers all command groups. Each group lives in `src/cstation/commands/<group>/main.py` and exports a `typer.Typer` instance (e.g. `vps_app`, `docker_app`, `image_app`).
+**Entry point** — `src/cstation/main.py` is a Typer app that lazily registers all command groups via `LAZY_COMMANDS`. Core infrastructure (`db`, `vault`, `extensions`, `modules`, `jobs`, `runtime`, `ssh`, `migrate`, `yaml_io`) lives in `src/cstation/core/`, and modular domain addons live under `src/cstation/modules/` (`server` canonical + `vps` CLI alias, etc.), with CLI adapters in `src/cstation/commands/<group>/main.py` or `modules/<name>/cli.py`.
 
 Current groups (registered in `main.py`):
 
 | Group | Module | Purpose |
 |-------|--------|---------|
-| `vps` | `commands/vps/main.py` | VPS lifecycle (init / plan / apply / status / list / ssh) |
+| `server` | `modules/server/cli.py` | Server & VPS lifecycle (add / init / plan / apply / status / list / ssh / rm) (permanent alias: `vps`) |
 | `docker` | `commands/docker/main.py` | Declarative container deployment |
 | `image` | `commands/image/main.py` | Multi-arch Docker image build & push |
 | `github` | `commands/github/main.py` | GitHub SSH-key & repo helpers (list / sync / clone) |
@@ -33,6 +33,11 @@ Current groups (registered in `main.py`):
 | `tui` | `commands/tui/main.py` | Interactive TUI dashboard & command palette (aliases: `dashboard`, `ui`) |
 | `config` | `commands/config/main.py` | Configuration portability (export / import / path) |
 | `state` | `commands/state/main.py` | SQLite runtime state, operational audit log & resource metrics history |
+| `doctor` | `commands/doctor/main.py` | Local CLI environment, dependency, SSH key, and config health diagnostics |
+| `module` | `commands/module/main.py` | Modular plugin discovery, workspace enable/disable, and scaffolding |
+| `migrate` | `commands/migrate/main.py` | Non-destructive legacy YAML and `state.db` import into SQLite WAL |
+| `workspace` | `commands/workspace/main.py` | Multi-workspace management inside SQLite |
+| `secret` | `commands/secret/main.py` | AES-256-GCM encrypted secrets vault |
 
 **Adding a new command group**
 
@@ -49,9 +54,9 @@ Current groups (registered in `main.py`):
 
 **Models** — `src/cstation/models.py`. Pydantic models for `VPSConfig`, `ContainerConfig`, `DockerImageConfig`, `DNSConfig`, `GitHubConfig`. `ContainerConfig` uses `extra = "allow"` to support service-specific fields (`odoo_conf`, `traefik`, `static_config`). Every load boundary must catch `ValidationError` and render location + message per error to the user.
 
-**Providers** — `src/cstation/providers/`. Cloud adapters (`hetzner`, `vultr`, `netcup`) plus a `static` SSH-only provider. All implement the interface in `base.py`. The `static` provider handles any server with SSH access (no cloud API needed) and is the default for `vps init` when no provider prefix is supplied.
+**Providers** — `src/cstation/providers/`. Cloud adapters (`hetzner`, `vultr`, `netcup`) plus a `static` SSH-only provider. All implement the interface in `base.py`. The `static` provider handles any server with SSH access (no cloud API needed) and is the default for `server add` / `server init` when no provider prefix is supplied.
 
-**Fact caching** — `src/cstation/facts.py`. `load_cached_facts()` / `save_cached_facts()` read/write `.facts.json` in each VPS config directory with a `_cached_at` timestamp. `format_facts_summary()` produces the one-line display used by `vps list`. This is what makes `vps list` and `vps status` respond in under 100 ms.
+**Fact caching** — `src/cstation/facts.py`. `load_cached_facts()` / `save_cached_facts()` read/write `.facts.json` in each VPS config directory with a `_cached_at` timestamp. `format_facts_summary()` produces the one-line display used by `server list`. This is what makes `server list` and `server status` respond in under 100 ms.
 
 ## Key patterns
 - All config paths resolve under `~/.config/cstation/` — VPS configs at `vps/<hostname>/vps.yaml`, container fragments as sibling YAML files, images at `images/<name>/image.yaml`.
@@ -59,34 +64,35 @@ Current groups (registered in `main.py`):
 - Dry-run is implemented via a `dry_run=True` parameter threaded into each `_apply_*` function — there is no separate code path.
 - Pydantic `ValidationError` is caught at config-load boundaries and rendered to the user with location + message per error.
 
-## VPS Management (Local-First)
-Source of truth: `~/.config/cstation/vps/`.
+## Server & VPS Management (Local-First)
+Canonical command group: `cstation server` (permanent alias: `cstation vps`). YAML source of truth: `~/.config/cstation/vps/` (or SQLite `mod_server_nodes` after `cstation migrate`).
 
 | Command | Behaviour |
 |---------|-----------|
-| `vps list` | Lists VPS instances from configured cloud providers (`hetzner`/`vultr`/`netcup`) plus `static` config-dir entries, in parallel (cached facts only via `.facts.json` for `status`). |
-| `vps status <host>` | Shows live Load Avg, Memory, Disk, Docker stats. `--refresh` forces live collection. |
-| `vps add [name]` | Add a new VPS interactively, via flags, offline (`--skip-facts`), or from cloud providers. |
-| `vps init <host>` | Legacy alias for `vps add`. |
-| `vps plan <host>` | Dry-run of `apply` — shows what would change. |
-| `vps apply <host>` | Executes the 12-phase setup pipeline over SSH. |
-| `vps remove <host>` / `vps rm` | Deletes local config directory (`~/.config/cstation/vps/<host>/`) and secrets. |
+| `server list` | Lists server / VPS instances from configured cloud providers (`hetzner`/`vultr`/`netcup`) plus `static` config-dir entries, in parallel (cached facts only via `.facts.json` for `status`). |
+| `server status <host>` | Shows live Load Avg, Memory, Disk, Docker stats. `--refresh` forces live collection. |
+| `server add [name]` | Add a new server interactively, via flags, offline (`--skip-facts`), or from cloud providers. |
+| `server init <host>` | Legacy alias for `server add`. |
+| `server plan <host>` | Dry-run of `apply` — shows what would change. |
+| `server apply <host>` | Executes the 13-phase setup pipeline over SSH. |
+| `server remove <host>` / `server rm` | Deletes local config directory (`~/.config/cstation/vps/<host>/`) and secrets. |
 
-### `vps apply` phase order
-Phases run in this order (matches `vps/main.py:_apply_*` calls in `plan`/`apply`):
+### `server apply` phase order
+Phases run in this order (matches `commands/vps/main.py:_apply_*` calls in `plan`/`apply`):
 
-1. `packages` — install baseline apt/dnf/apk packages
-2. `shell` — shell config (`.bashrc`, PATH, motd)
-3. `terminal` — TTY / locale settings
-4. `sshd` — `sshd_config` hardening
-5. `firewall` — UFW / nftables rules
-6. `swap` — swap file creation
-7. `tuning` — sysctl + `journald` tuning
-8. `fail2ban` — jail config
-9. `hostname` — set system hostname
-10. `docker_daemon` — `daemon.json` (log driver, etc.)
-11. `docker_networks` — create declared networks
-12. `docker_directories` — create declared bind-mount dirs
+1. `upgrade_all` — upgrade all installed packages (when enabled)
+2. `packages` — install baseline apt/dnf/apk packages
+3. `shell` — shell config (`.bashrc`, PATH, motd)
+4. `terminal` — TTY / locale settings
+5. `sshd` — `sshd_config` hardening
+6. `firewall` — UFW / nftables rules
+7. `swap` — swap file creation
+8. `tuning` — sysctl + `journald` tuning
+9. `fail2ban` — jail config
+10. `hostname` — set system hostname
+11. `docker_daemon` — `daemon.json` (log driver, etc.)
+12. `docker_networks` — create declared networks
+13. `docker_directories` — create declared bind-mount dirs
 
 Each phase accepts a `dry_run: bool` and reports what it *would* do without executing when `dry_run=True`.
 
@@ -118,8 +124,8 @@ docker:
 ```
 
 ## Command Separation
-- `cstation vps apply` — OS + Docker infrastructure setup.
-- `cstation docker apply` — Container deployment (depends on `vps apply` having run first).
+- `cstation server apply` (alias: `cstation vps apply`) — OS + Docker infrastructure setup.
+- `cstation docker apply` — Container deployment (depends on `server apply` having run first).
 - `cstation image build` — Build and push Docker images (depends on Docker buildx / podman + registry credentials).
 
 ## Docker Image Build — Known Compatibility Issues (Odoo 13 on Python 3.10)
@@ -137,18 +143,18 @@ Full context: `docs/specs/2026-05-03-odoo-13-docker-image.md`.
 `cstation` is designed to be seamlessly invoked as a CLI tool by autonomous coding agents (Hermes, Antigravity, Claude Code, cron fleets). When writing code or invoking CLI commands from subagents:
 
 1. **Structured Output First**:
-   - Always append `--output json` to inspection/read commands (`vps list`, `vps status`, `docker status`, `dns zones`, `dns records`, `hindsight status`, `state audit`, `state history`).
+   - Always append `--output json` to inspection/read commands (`server list`, `server status`, `docker status`, `dns zones`, `dns records`, `hindsight status`, `state audit`, `state history`, `doctor`, `module list`).
    - The CLI guarantees that `--output json` outputs valid, machine-parseable JSON on stdout with zero ASCII banners, color codes, or human-oriented prefixes.
    - Example agent call:
      ```bash
-     cstation vps status prod-app --output json
+     cstation server status prod-app --output json
      cstation state audit --limit 50 --output json
      ```
 
 2. **Non-Interactive Execution**:
-   - Mutating commands (`vps apply`, `docker apply`, `config import`) must never block on interactive confirmations in automated environments.
+   - Mutating commands (`server apply`, `docker apply`, `config import`) must never block on interactive confirmations in automated environments.
    - Use `--force` for non-interactive config overwrites (e.g., `cstation config import backup.tar.gz --force`).
-   - Use dry-run modes (`cstation vps plan <vps>`, `cstation config import <file> --dry-run`) before destructive changes to inspect expected mutations.
+   - Use dry-run modes (`cstation server plan <server>`, `cstation config import <file> --dry-run`) before destructive changes to inspect expected mutations.
 
 3. **Config vs. State Separation**:
    - **Declarative Desired State (YAML)**: Config files reside in `~/.config/cstation/` (`vps/<host>/vps.yaml`, `vps/<host>/*.yaml`, `images/<name>/image.yaml`). Agents should read and edit these YAML files directly or bundle them via `cstation config export/import`.
