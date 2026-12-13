@@ -7,16 +7,16 @@
 
 ## Context
 
-CStation spans multiple infrastructure domains (`server`/`vps`, `docker`, `odoo`, `hindsight`, `dns`, `image`, `github`). To scale cleanly as both a CLI and a Desktop control plane — and allow adding new capabilities (such as `proxmox`, `tailscale`, `k3s`, `postgres`, or custom internal tools) without bloating core code — CStation needs an explicit **Core Kernel + Official Modules + External Plugin SDK** boundary.
+CStation spans multiple infrastructure domains (`server`/`vps`, `container`/`docker`, `odoo`, `hindsight`, `dns`, `image`, `github`). To scale cleanly as both a CLI and a Desktop control plane — and allow adding new capabilities (such as `proxmox`, `tailscale`, `k3s`, `postgres`, or custom internal tools) without bloating core code — CStation needs an explicit **Core Kernel + Official Modules + External Plugin SDK** boundary.
 
 ## Decisions
 
 | # | Area | Decision |
 |---|---|---|
 | **M1** | **Extensibility Tier** | **Core Kernel (`src/cstation/core/`) + Official Modules (`src/cstation/modules/<id>/`) + External Plugin SDK** discovered via `entry_points(group="cstation.modules")` or local `<data_dir>/modules/<id>/`. Official modules dogfood the exact same Module API. |
-| **M2** | **Activation & Dependencies** | **Per-workspace enable/disable** (`cstation module list|info|enable|disable|scaffold`) with Odoo-style **topological `depends` resolution** and a **reverse-dependency guard** (e.g., `docker` cannot be disabled while `odoo` is enabled). Disabling hides CLI/API/MCP/UI surfaces while retaining module SQLite data until explicitly purged. |
+| **M2** | **Activation & Dependencies** | **Per-workspace enable/disable** (`cstation module list|info|enable|disable|scaffold`) with Odoo-style **topological `depends` resolution** and a **reverse-dependency guard** (e.g., `container` cannot be disabled while `odoo` is enabled). Disabling hides CLI/API/MCP/UI surfaces while retaining module SQLite data until explicitly purged. |
 | **M3** | **Module-Owned SQLite Data** | Core owns shared tables (`workspaces`, `installed_modules`, `module_migrations`, `module_kv`, `secrets`, `config_revisions`, `jobs`, `audit_log`, `vps_metrics`). Modules own prefixed tables (`mod_<id>_*`) via numbered SQL files (`migrations/001_*.sql`) or use `module_kv`. Core rejects any module migration attempting to `ALTER` or `DROP` core tables. |
-| **M4** | **Backend & UI Extension Points** | Typed backend `ExtensionRegistry` (`docker_service_adapters`, `vps_cloud_providers`, `doctor_checks`, `lint_checks`, `yaml_migrators`, `ui_slots`) + slot-based Desktop UI (`sidebar`, `vps_detail_tab`, `container_actions`, `dashboard_kpi`, `command_palette`, `settings_tab`). Official modules ship rich React views; external modules support schema-driven views or `ModuleViewHost` JS bundles. |
+| **M4** | **Backend & UI Extension Points** | Typed backend `ExtensionRegistry` (`container_runtimes`, `container_service_adapters`, `docker_service_adapters`, `vps_cloud_providers`, `doctor_checks`, `lint_checks`, `yaml_migrators`, `ui_slots`) + slot-based Desktop UI (`sidebar`, `vps_detail_tab`, `container_actions`, `dashboard_kpi`, `command_palette`, `settings_tab`). Official modules ship rich React views; external modules support schema-driven views or `ModuleViewHost` JS bundles. |
 | **M5** | **Lazy-First Discovery & Compatibility** | Every module declares a static `manifest.json`. `ModuleRegistry.discover()` parses manifests only (zero Python module imports at startup), preserving sub-200ms CLI startup. Existing `src/cstation/commands/` paths retain re-export shims during migration so existing tests stay green. |
 
 ## Official Module Dependency Graph
@@ -28,7 +28,7 @@ flowchart BT
     dns["module: dns (mod_dns_*)"]
     image["module: image (mod_image_*)"]
     github["module: github (mod_github_*)"]
-    docker["module: docker (mod_docker_*)"]
+    container["module: container (mod_container_*, alias: docker, Docker/Podman)"]
     odoo["module: odoo (mod_odoo_*)"]
     hindsight["module: hindsight (mod_hindsight_*)"]
     ext["External Modules (entry_points / data_dir/modules)"]
@@ -37,10 +37,10 @@ flowchart BT
     dns --> core
     image --> core
     github --> core
-    docker --> server
-    odoo --> docker
+    container --> server
+    odoo --> container
     odoo --> server
-    hindsight --> docker
+    hindsight --> container
     hindsight --> server
     ext -.->|"CStationModule API"| core
 ```
@@ -70,7 +70,7 @@ src/cstation/modules/<id>/
   "name": "Odoo Enterprise Operations",
   "version": "1.0.0",
   "description": "Odoo container adapter, delta code sync, module upgrades, and backup/restore",
-  "depends": ["server", "docker"],
+  "depends": ["server", "container"],
   "default_enabled": true,
   "entry": "cstation.modules.odoo.module:OdooModule",
   "cli": {

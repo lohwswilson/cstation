@@ -104,7 +104,7 @@ cstation
 ├── secret       # AES-256-GCM encrypted secrets vault (init-key, list, set, get, rm)
 ├── migrate      # Non-destructive YAML & state.db migration into SQLite WAL
 ├── server       # Server & VPS lifecycle (add/init, plan, apply, status, list, ssh, rm) (alias: vps)
-├── docker       # Declarative container stacks (plan, apply, status, import, rm)
+├── container    # Declarative container stacks (Docker/Podman; plan, apply, status, import, rm) (alias: docker)
 ├── odoo         # Odoo workflows (sync, update, backup, restore)
 ├── hindsight    # Hindsight AI memory service (status, backup)
 ├── image        # Docker image build & registry push (list, build)
@@ -162,17 +162,19 @@ cstation server apply sg01.synercatalyst.com --yes
 cstation server remove prod-web-01 --yes
 ```
 
-### 3. Declarative Docker Containers
+### 3. Declarative Containers (Docker / Podman)
+
+> `cstation container` is the canonical command group; `cstation docker` works identically as a permanent alias.
 
 ```bash
-# Import all running containers on a VPS into local YAML fragments
-cstation docker import sg01.synercatalyst.com --all
+# Import all running containers on a server into local YAML fragments
+cstation container import sg01.synercatalyst.com --all
 
 # Preview container drift and compose changes
-cstation docker plan sg01.synercatalyst.com
+cstation container plan sg01.synercatalyst.com
 
 # Deploy / update container stacks over SSH
-cstation docker apply sg01.synercatalyst.com --yes
+cstation container apply sg01.synercatalyst.com --yes
 ```
 
 ### 4. Enterprise Odoo Deployments & Updates

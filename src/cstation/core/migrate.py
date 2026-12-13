@@ -145,6 +145,7 @@ def migrate_from_legacy_dir(
     # 4. Server/VPS nodes, container fragments, and .facts.json
     vps_root = source / "vps"
     if vps_root.is_dir():
+        from cstation.modules.container.service import ContainerService
         from cstation.modules.server.service import ServerService
 
         srv_report = ServerService(db, workspace_id=ws_id, vault=vault).migrate_from_legacy_vps_dir(
@@ -154,24 +155,11 @@ def migrate_from_legacy_dir(
         counts["facts_snapshots"] += srv_report["facts"]
         warnings.extend(srv_report["warnings"])
 
-        for node_dir in sorted(vps_root.iterdir(), key=lambda p: p.name):
-            if not node_dir.is_dir() or node_dir.name.startswith("."):
-                continue
-            for entry in sorted(node_dir.iterdir(), key=lambda p: p.name):
-                if (
-                    not entry.is_file()
-                    or entry.name.startswith(".")
-                    or entry.name == "vps.yaml"
-                    or entry.suffix not in (".yaml", ".yml")
-                ):
-                    continue
-                try:
-                    frag = yaml.safe_load(entry.read_text(encoding="utf-8")) or {}
-                    counts["containers"] += 1
-                    if not dry_run:
-                        db.kv_set(ws_id, "docker", f"container:{node_dir.name}:{entry.stem}", frag)
-                except Exception as e:
-                    warnings.append(f"Failed to parse {entry}: {e}")
+        ctr_report = ContainerService(db, workspace_id=ws_id, vault=vault).migrate_from_legacy_vps_dir(
+            vps_root, dry_run=dry_run
+        )
+        counts["containers"] += ctr_report["containers"]
+        warnings.extend(ctr_report["warnings"])
 
     # 5. DNS zones
     dns_root = source / "dns"

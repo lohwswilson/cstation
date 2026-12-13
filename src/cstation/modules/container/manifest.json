@@ -1,0 +1,21 @@
+{
+  "id": "container",
+  "name": "Declarative Container Runtime",
+  "version": "1.0.0",
+  "description": "Declarative container stacks, Compose/Quadlet orchestration, pluggable Docker/Podman runtimes, upgrade snapshots, and rollback.",
+  "depends": ["server"],
+  "default_enabled": true,
+  "entry": "cstation.modules.container.module:ContainerModule",
+  "cli": {
+    "command": "container",
+    "aliases": ["docker"],
+    "panel": "Infrastructure",
+    "help": "Declarative container runtime management (Docker / Podman; alias: docker)"
+  },
+  "ui": {
+    "sidebar": { "section": "Infrastructure", "label": "Containers", "icon": "box" },
+    "slots": ["server_detail_tab", "dashboard_kpi", "command_palette"]
+  },
+  "tables_prefix": "mod_container_",
+  "permissions": ["ssh", "secrets:container", "jobs"]
+}

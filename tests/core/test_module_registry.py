@@ -19,37 +19,37 @@ def test_discover_official_manifests_and_topological_order(tmp_path):
     reg = ModuleRegistry(db=db, external_dir=tmp_path / "ext", include_entry_points=False)
 
     manifests = reg.discover()
-    assert {"server", "docker", "odoo", "hindsight", "dns", "image", "github"}.issubset(
+    assert {"server", "container", "odoo", "hindsight", "dns", "image", "github"}.issubset(
         set(manifests.keys())
     )
     assert "ansible" not in manifests
 
     order = reg.resolve_load_order(["odoo"])
-    assert order.index("server") < order.index("docker") < order.index("odoo")
+    assert order.index("server") < order.index("container") < order.index("odoo")
 
 
 def test_enable_auto_deps_and_disable_reverse_guard(tmp_path):
     db = CoreDB(tmp_path / "cstation.db")
     reg = ModuleRegistry(db=db, external_dir=tmp_path / "ext", include_entry_points=False)
 
-    # Cannot disable 'docker' while 'odoo' or 'hindsight' is enabled
+    # Cannot disable 'container' while 'odoo' or 'hindsight' is enabled
     with pytest.raises(ModuleDependencyError, match="required by active module"):
-        reg.disable_module("default", "docker")
+        reg.disable_module("default", "container")
 
-    # Disable dependents first, then docker succeeds
+    # Disable dependents first, then container succeeds
     reg.disable_module("default", "odoo")
     reg.disable_module("default", "hindsight")
-    reg.disable_module("default", "docker")
+    reg.disable_module("default", "container")
 
     items = {m["id"]: m for m in reg.list_modules("default")}
-    assert items["docker"]["enabled"] is False
+    assert items["container"]["enabled"] is False
     assert items["odoo"]["enabled"] is False
 
-    # Re-enabling 'odoo' auto-enables 'docker' in dependency order
+    # Re-enabling 'odoo' auto-enables 'container' in dependency order
     enabled = reg.enable_module("default", "odoo")
-    assert enabled == ["docker", "odoo"]
+    assert enabled == ["container", "odoo"]
     items_after = {m["id"]: m for m in reg.list_modules("default")}
-    assert items_after["docker"]["enabled"] is True
+    assert items_after["container"]["enabled"] is True
     assert items_after["odoo"]["enabled"] is True
 
 

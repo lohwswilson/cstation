@@ -7,6 +7,8 @@ from typing import Any
 
 EXTENSION_POINTS = frozenset(
     {
+        "container_runtimes",
+        "container_service_adapters",
         "docker_service_adapters",
         "vps_cloud_providers",
         "doctor_checks",

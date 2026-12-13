@@ -8,7 +8,7 @@
 
 1. [Global Options](#global-options)
 2. [`cstation server` - Server & VPS Lifecycle (alias: `vps`)](#1-cstation-server)
-3. [`cstation docker` - Declarative Container Stacks](#2-cstation-docker)
+3. [`cstation container` - Declarative Container Stacks (alias: `docker`)](#2-cstation-container)
 4. [`cstation odoo` - Odoo Application Workflows](#3-cstation-odoo)
 5. [`cstation image` - Docker Image Build & Push](#4-cstation-image)
 6. [`cstation dns` - DNS Zone & Record Management](#5-cstation-dns)
@@ -158,42 +158,42 @@ cstation server remove <server-name-or-path> --force --output json
 
 ---
 
-## 2. `cstation docker`
+## 2. `cstation container`
 
-Declarative container management with automatic compose, `.env`, and reverse-proxy generation.
+Declarative container management across pluggable runtimes (**Docker** default, **Podman** supported) with automatic compose, `.env`, and reverse-proxy generation. `cstation docker` is kept as a permanent backward-compatible alias for all subcommands.
 
-### `cstation docker import`
-Scrape running containers from a VPS into local declarative YAML fragments.
+### `cstation container import`
+Scrape running containers from a server into local declarative YAML fragments.
 
 ```bash
-cstation docker import <vps> [CONTAINER] [OPTIONS]
+cstation container import <server> [CONTAINER] [OPTIONS]
 ```
-- `--all`: Import all running containers on the target VPS.
+- `--all`: Import all running containers on the target server.
 - `--name, -n TEXT`: Custom name for the generated fragment file.
 - `--force`: Overwrite existing fragment file.
 
-### `cstation docker status`
-Display running state vs declared state of all managed containers on the VPS.
+### `cstation container status`
+Display running state vs declared state of all managed containers on the server.
 
 ```bash
-cstation docker status <vps> [OPTIONS]
+cstation container status <server> [OPTIONS]
 ```
 - `--output, -o [table|json|yaml]`: Output format (default: `table`). Use `json` for AI agents.
 
-### `cstation docker plan`
+### `cstation container plan`
 Dry-run container configurations and preview compose changes.
 
 ```bash
-cstation docker plan <vps> [OPTIONS]
+cstation container plan <server> [OPTIONS]
 ```
 - `--service, -s TEXT` / `--container, -c TEXT`: Target a specific container only.
 - `--detailed-exitcode`: Exit with code `2` if changes are detected (`0` = no changes, `1` = error).
 
-### `cstation docker apply`
-Deploy, update, or restart declared container stacks on the remote VPS.
+### `cstation container apply`
+Deploy, update, or restart declared container stacks on the remote server.
 
 ```bash
-cstation docker apply <vps> [OPTIONS]
+cstation container apply <server> [OPTIONS]
 ```
 - `--service, -s TEXT` / `--container, -c TEXT`: Target a specific container only.
 - `--yes, -y`: Skip interactive confirmation.

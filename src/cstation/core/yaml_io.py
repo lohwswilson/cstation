@@ -80,13 +80,25 @@ def export_workspace_yaml(
         _dump_yaml(out / "vps" / vps_name / "vps.yaml", data)
         counts["vps_nodes"] += 1
 
-    # 4. Containers
-    for key, data in sorted(db.kv_list(ws_id, "docker", prefix="container:").items()):
-        rest = key.split(":", 1)[1]
-        if ":" in rest:
-            vps_name, container_name = rest.split(":", 1)
-            _dump_yaml(out / "vps" / vps_name / f"{container_name}.yaml", data)
-            counts["containers"] += 1
+    # 4. Containers (normalized mod_container_units + any fallback module_kv)
+    from cstation.modules.container.repository import ContainerRepository
+
+    container_repo = ContainerRepository(db)
+    exported_containers: set[tuple[str, str]] = set()
+    for unit in container_repo.list_containers(ws_id):
+        _dump_yaml(out / "vps" / unit["server_name"] / f"{unit['fragment_name']}.yaml", unit["spec"])
+        exported_containers.add((unit["server_name"], unit["fragment_name"]))
+        counts["containers"] += 1
+    for ns in ("container", "docker"):
+        for key, data in sorted(db.kv_list(ws_id, ns, prefix="container:").items()):
+            rest = key.split(":", 1)[1]
+            if ":" in rest:
+                vps_name, container_name = rest.split(":", 1)
+                if (vps_name, container_name) in exported_containers:
+                    continue
+                _dump_yaml(out / "vps" / vps_name / f"{container_name}.yaml", data)
+                exported_containers.add((vps_name, container_name))
+                counts["containers"] += 1
 
     # 5. DNS zones
     for key, data in sorted(db.kv_list(ws_id, "dns", prefix="zone:").items()):
@@ -182,9 +194,11 @@ def import_workspace_yaml(
 
     vps_dir = src / "vps"
     if vps_dir.is_dir():
+        from cstation.modules.container.repository import ContainerRepository
         from cstation.modules.server.repository import ServerRepository
 
         server_repo = None if dry_run else ServerRepository(db)
+        container_repo = None if dry_run else ContainerRepository(db)
         for node_dir in sorted(vps_dir.iterdir(), key=lambda p: p.name):
             if not node_dir.is_dir() or node_dir.name.startswith("."):
                 continue
@@ -201,17 +215,31 @@ def import_workspace_yaml(
                         server_repo.upsert_node(ws_id, data, actor="yaml_import")
                     except Exception:
                         db.kv_set(ws_id, "vps", f"node:{node_dir.name}", data)
-            for frag in sorted(node_dir.iterdir(), key=lambda p: p.name):
-                if (
-                    frag.is_file()
-                    and not frag.name.startswith(".")
-                    and frag.name != "vps.yaml"
-                    and frag.suffix in (".yaml", ".yml")
-                ):
-                    counts["containers"] += 1
-                    if not dry_run:
-                        data = yaml.safe_load(frag.read_text(encoding="utf-8")) or {}
-                        db.kv_set(ws_id, "docker", f"container:{node_dir.name}:{frag.stem}", data)
+            frags = [
+                frag
+                for frag in sorted(node_dir.iterdir(), key=lambda p: p.name)
+                if frag.is_file()
+                and not frag.name.startswith(".")
+                and frag.name != "vps.yaml"
+                and frag.suffix in (".yaml", ".yml")
+            ]
+            for idx, frag in enumerate(frags):
+                counts["containers"] += 1
+                if not dry_run and container_repo is not None:
+                    data = yaml.safe_load(frag.read_text(encoding="utf-8")) or {}
+                    try:
+                        if isinstance(data, dict):
+                            data.setdefault("name", frag.stem)
+                        container_repo.upsert_container(
+                            ws_id,
+                            node_dir.name,
+                            data,
+                            fragment_name=frag.stem,
+                            sort_order=idx,
+                            actor="yaml_import",
+                        )
+                    except Exception:
+                        db.kv_set(ws_id, "container", f"container:{node_dir.name}:{frag.stem}", data)
 
     dns_dir = src / "dns"
     if dns_dir.is_dir():

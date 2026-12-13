@@ -3,7 +3,7 @@
   "name": "Odoo Enterprise Operations",
   "version": "1.0.0",
   "description": "Odoo container adapter, delta code sync, module upgrades, and database backup/restore.",
-  "depends": ["server", "docker"],
+  "depends": ["server", "container"],
   "default_enabled": true,
   "entry": "cstation.modules.odoo.module:OdooModule",
   "cli": {

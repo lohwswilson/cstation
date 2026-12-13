@@ -54,8 +54,11 @@ def test_help_panels_and_typo_suggestion():
     typo = runner.invoke(app, ["servr"])
     assert typo.exit_code != 0
     assert "server" in typo.output
+    assert "container" in res.output
     assert runner.invoke(app, ["server", "--help"]).exit_code == 0
     assert runner.invoke(app, ["vps", "--help"]).exit_code == 0
+    assert runner.invoke(app, ["container", "--help"]).exit_code == 0
+    assert runner.invoke(app, ["docker", "--help"]).exit_code == 0
 
 
 def test_print_error_writes_stderr(capsys):

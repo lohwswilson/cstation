@@ -94,7 +94,7 @@ Core initializes `cstation.db` with `PRAGMA journal_mode = WAL`, `PRAGMA foreign
 | **Workspaces & Migration** | `migrate`, `config export/import` | Workspace Switcher, Migration Wizard, YAML Backup/Restore | **M1** | Confirm on overwrite |
 | **Fleet Overview & Telemetry** | `vps list --refresh`, `state history` | KPI Strip, Node Cards, CPU/RAM/Disk history charts (`vps_metrics`) | **M1** | Read-only |
 | **VPS Lifecycle & 13-Phase OS** | `vps add/init/status/plan/apply/rm` | VPS Wizard, Form+YAML Editor, 13-Phase Plan Diff & Streaming Apply | **M1** | Mandatory Plan preview; typed hostname for prod `apply` & `rm` |
-| **Declarative Docker Stacks** | `docker status/plan/apply/import/upgrade/rollback/rm` | Container Inventory, Live Logs Streamer, Plan Diff, 1-Click Import, Rollback Picker | **M1** | Mandatory Plan preview; typed container name for `rollback` / `rm` |
+| **Declarative Container Stacks** | `container status/plan/apply/import/upgrade/rollback/rm` (alias: `docker`) | Container Inventory, Docker/Podman Runtime Selector, Live Logs Streamer, Plan Diff, 1-Click Import, Rollback Picker | **M1** | Mandatory Plan preview; typed container name for `rollback` / `rm` |
 | **Interactive SSH Terminal** | `vps ssh <host>` | Multi-tab embedded `xterm.js` PTY Terminal (`WS /ws/ssh/{vps_id}`) | **M1** | Session start/end audited |
 | **Secrets Vault** | `config.yaml`, `.env`, `netcup-oauth.json` | Scoped Secrets Manager, Masked Reveal, Rotation, Keychain Health | **M1** | Audited explicit reveal |
 | **Diagnostics, Lint & Audit** | `doctor`, `lint`/`check`, `state audit` | Doctor Panel, Schema Linter, Audit Trail, `config_revisions` Diff & Rollback | **M1** | Typed confirm on rollback |
@@ -108,7 +108,7 @@ Core initializes `cstation.db` with `PRAGMA journal_mode = WAL`, `PRAGMA foreign
 ## Implementation Phases
 
 1. **Phase 1 — Core Kernel & Module Registry (`src/cstation/core/`)**: SQLite WAL store, AES-256-GCM vault, `ModuleRegistry`, `cstation module`, and non-destructive `cstation migrate`.
-2. **Phase 2 — Extract Official Modules (`src/cstation/modules/`)**: Migrate `server` (alias `vps`), `docker`, `odoo`, `hindsight`, `dns`, `image`, and `github` into self-contained modules with `commands/` re-export shims.
+2. **Phase 2 — Extract Official Modules (`src/cstation/modules/`)**: Migrate `server` (alias `vps`), `container` (alias `docker`, pluggable Docker/Podman runtimes), `odoo`, `hindsight`, `dns`, `image`, and `github` into self-contained modules with `commands/` re-export shims.
 3. **Phase 3 — Loopback Engine & Local MCP**: `cstation serve` (FastAPI + WebSockets) and `cstation mcp` (local stdio MCP).
 4. **Phase 4 — Desktop M1 Core (`desktop/`)**: Tauri v2 + React 19 shell, `xterm.js` SSH terminal, Fleet/VPS/Docker/Secrets/Doctor/Audit UIs.
 5. **Phase 5 — Desktop M2 & M3**: Odoo/DNS/Hindsight UIs, Image/GitHub/Watchdog UIs, external plugin SDK example, and macOS `.app` packaging.

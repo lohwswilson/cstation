@@ -50,7 +50,12 @@ def test_yaml_export_import_roundtrip_excludes_secrets(tmp_path, monkeypatch):
     ws2 = db2.get_workspace("prod-org")
     assert ws2 is not None
     assert db2.kv_get(ws2["id"], "vps", "node:sg01")["identity"]["name"] == "sg01"
-    assert db2.kv_get(ws2["id"], "docker", "container:sg01:SG01_DB")["name"] == "SG01_DB"
+
+    from cstation.modules.container.repository import ContainerRepository
+
+    ctr2 = ContainerRepository(db2).get_container(ws2["id"], "sg01", "SG01_DB")
+    assert ctr2 is not None
+    assert ctr2["spec"]["name"] == "SG01_DB"
 
     mods2 = {m["id"]: m for m in ModuleRegistry(db=db2, external_dir=tmp_path / "ext", include_entry_points=False).list_modules(ws2["id"])}
     assert mods2["github"]["enabled"] is False

@@ -18,7 +18,7 @@
 | Command Group | Purpose | Highlights |
 |---|---|---|
 | `server` (alias: `vps`) | Server & VPS lifecycle | `add` / `init`, `plan`, `apply` (13-phase pipeline), `status`, `list`, `ssh`, `rm` across Hetzner, Vultr, Netcup, and static SSH hosts |
-| `docker` | Declarative container stacks | Fragment YAML deployment (`plan`, `apply`, `status`, `import`, `rm`) generating `docker-compose.yml`, `.env`, and Traefik configs |
+| `container` (alias: `docker`) | Declarative container stacks | Fragment YAML deployment (`plan`, `apply`, `status`, `import`, `upgrade`, `rollback`, `rm`) with pluggable `docker`/`podman` runtime support |
 | `odoo` | Enterprise Odoo workflows | Delta `rsync` code sync (`sync`), module upgrades (`update`), and automated backup/restore pipelines (`backup`, `restore`) |
 | `hindsight` | Hindsight AI memory service | Service health checks (`status`) and automated backup management (`backup`) |
 | `dns` | Declarative DNS management | Cloudflare zone inspection (`zones`), diff previews (`plan`), and record reconciliation (`apply`) (legacy alias: `cloudflare`) |

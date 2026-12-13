@@ -16,14 +16,14 @@ Guidance for AI coding agents (Claude Code, Hermes, Aider, …) working in this 
 
 ## Architecture
 
-**Entry point** — `src/cstation/main.py` is a Typer app that lazily registers all command groups via `LAZY_COMMANDS`. Core infrastructure (`db`, `vault`, `extensions`, `modules`, `jobs`, `runtime`, `ssh`, `migrate`, `yaml_io`) lives in `src/cstation/core/`, and modular domain addons live under `src/cstation/modules/` (`server` canonical + `vps` CLI alias, etc.), with CLI adapters in `src/cstation/commands/<group>/main.py` or `modules/<name>/cli.py`.
+**Entry point** — `src/cstation/main.py` is a Typer app that lazily registers all command groups via `LAZY_COMMANDS`. Core infrastructure (`db`, `vault`, `extensions`, `modules`, `jobs`, `runtime`, `ssh`, `migrate`, `yaml_io`) lives in `src/cstation/core/`, and modular domain addons live under `src/cstation/modules/` (`server` canonical + `vps` CLI alias, `container` canonical + `docker` CLI alias, etc.), with CLI adapters in `src/cstation/commands/<group>/main.py` or `modules/<name>/cli.py`.
 
 Current groups (registered in `main.py`):
 
 | Group | Module | Purpose |
 |-------|--------|---------|
 | `server` | `modules/server/cli.py` | Server & VPS lifecycle (add / init / plan / apply / status / list / ssh / rm) (permanent alias: `vps`) |
-| `docker` | `commands/docker/main.py` | Declarative container deployment |
+| `container` | `modules/container/cli.py` | Declarative container deployment (Docker / Podman; permanent alias: `docker`) |
 | `image` | `commands/image/main.py` | Multi-arch Docker image build & push |
 | `github` | `commands/github/main.py` | GitHub SSH-key & repo helpers (list / sync / clone) |
 | `dns` | `commands/dns/main.py` | DNS zone and record management |
@@ -96,10 +96,11 @@ Phases run in this order (matches `commands/vps/main.py:_apply_*` calls in `plan
 
 Each phase accepts a `dry_run: bool` and reports what it *would* do without executing when `dry_run=True`.
 
-## Docker Management (Declarative)
-- `docker import <vps> <container>` — scans a running container on the VPS and emits a local YAML fragment.
-- `docker apply <vps>` — deploys all enabled fragments under `vps/<vps>/`.
-- `docker status <vps>` — shows the state of managed containers on the VPS.
+## Container Management (Declarative)
+Canonical command group: `cstation container` (permanent alias: `cstation docker`). Supports pluggable `docker` (default) and `podman` runtimes.
+- `container import <server> <container>` — scans a running container on the server and emits a local YAML fragment.
+- `container apply <server>` — deploys all enabled fragments under `vps/<server>/`.
+- `container status <server>` — shows the state of managed containers on the server.
 
 ## Image Management
 - `image list` — enumerates available image configs in `config/images/`.
@@ -125,7 +126,7 @@ docker:
 
 ## Command Separation
 - `cstation server apply` (alias: `cstation vps apply`) — OS + Docker infrastructure setup.
-- `cstation docker apply` — Container deployment (depends on `server apply` having run first).
+- `cstation container apply` (alias: `cstation docker apply`) — Container deployment (depends on `server apply` having run first).
 - `cstation image build` — Build and push Docker images (depends on Docker buildx / podman + registry credentials).
 
 ## Docker Image Build — Known Compatibility Issues (Odoo 13 on Python 3.10)
@@ -143,7 +144,7 @@ Full context: `docs/specs/2026-05-03-odoo-13-docker-image.md`.
 `cstation` is designed to be seamlessly invoked as a CLI tool by autonomous coding agents (Hermes, Antigravity, Claude Code, cron fleets). When writing code or invoking CLI commands from subagents:
 
 1. **Structured Output First**:
-   - Always append `--output json` to inspection/read commands (`server list`, `server status`, `docker status`, `dns zones`, `dns records`, `hindsight status`, `state audit`, `state history`, `doctor`, `module list`).
+   - Always append `--output json` to inspection/read commands (`server list`, `server status`, `container status`, `dns zones`, `dns records`, `hindsight status`, `state audit`, `state history`, `doctor`, `module list`).
    - The CLI guarantees that `--output json` outputs valid, machine-parseable JSON on stdout with zero ASCII banners, color codes, or human-oriented prefixes.
    - Example agent call:
      ```bash
@@ -152,7 +153,7 @@ Full context: `docs/specs/2026-05-03-odoo-13-docker-image.md`.
      ```
 
 2. **Non-Interactive Execution**:
-   - Mutating commands (`server apply`, `docker apply`, `config import`) must never block on interactive confirmations in automated environments.
+   - Mutating commands (`server apply`, `container apply`, `config import`) must never block on interactive confirmations in automated environments.
    - Use `--force` for non-interactive config overwrites (e.g., `cstation config import backup.tar.gz --force`).
    - Use dry-run modes (`cstation server plan <server>`, `cstation config import <file> --dry-run`) before destructive changes to inspect expected mutations.
 
